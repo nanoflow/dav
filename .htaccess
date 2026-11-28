@@ -1,2 +1,15 @@
+# The basic authentication of the CardDAV/CalDAV clients must reach PHP. PHP-FPM does
+# not see the Authorization header on its own: Apache drops it for the FastCGI
+# backend unless one of these rules copies it into the environment, from where the
+# endpoint reads HTTP_AUTHORIZATION. mod_rewrite takes the header with the E flag,
+# mod_setenvif with SetEnvIf; one of them is loaded on practically every Apache, and
+# whichever it is does the job. Without either the header does not reach PHP at all.
+
+<IfModule mod_rewrite.c>
 RewriteEngine on
 RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization},L]
+</IfModule>
+
+<IfModule mod_setenvif.c>
+SetEnvIf Authorization "(.*)" HTTP_AUTHORIZATION=$1
+</IfModule>

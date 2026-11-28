@@ -54,6 +54,11 @@ login. Two caveats:
 - A user with a mandatory second factor (TOTP) cannot log in: basic auth has no path
   for the one-time password.
 
+On nginx one more line belongs into the server block: nginx passes no Authorization
+header to PHP-FPM on its own, and the DAV authentication needs it. The
+[nginx.example](nginx.example) file shows it together with the autodiscovery
+locations.
+
 ## Service discovery (optional)
 
 CardDAV and CalDAV clients that are given only the host name ask for
