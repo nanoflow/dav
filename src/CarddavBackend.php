@@ -136,12 +136,18 @@ class CarddavBackend extends AbstractBackend
         global $gDb;
 
         // The members of the role, read through the member list of Admidio so that the same
-        // users appear here as in the web interface.
+        // users appear here as in the web interface. The UUID of every member comes with the
+        // showUserUUID option of the list; a usr_uuid column composed through addColumn would
+        // be reserved to users who may edit all users, and the list needs one column besides
+        // it anyway to build a valid SELECT.
         $list = new ListConfiguration($gDb);
-        $list->addColumn('usr_uuid');
+        $list->addColumn('usr_login_name');
 
         $listData = new ListData();
-        $listData->setDataByConfiguration($list, array('showRolesMembers' => array((string) $addressbookId)));
+        $listData->setDataByConfiguration($list, array(
+            'showRolesMembers' => array((string) $addressbookId),
+            'showUserUUID' => true
+        ));
 
         $result = [];
         foreach ($listData->getData() as $member) {
