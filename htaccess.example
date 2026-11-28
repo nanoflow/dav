@@ -1,0 +1,13 @@
+# CardDAV/CalDAV autodiscovery (RFC 6764) for an Admidio installation with the dav
+# plugin. Copy this file into the root of your website (or merge it into your vhost
+# configuration), adjust the paths if Admidio is not installed in the root of your
+# website, and rename it to .htaccess. nginx does not read .htaccess files -
+# nginx.example shows the equivalent server block locations.
+#
+# The redirects need only the standard module mod_alias. Enforce HTTPS in your vhost
+# or hosting panel instead of this file: the Apple clients refuse the basic
+# authentication of the dav server without TLS anyway. Both redirects point at the
+# one endpoint of the plugin, which answers CardDAV and CalDAV alike.
+
+Redirect 302 /.well-known/carddav /plugins/dav/modules/dav.php
+Redirect 302 /.well-known/caldav /plugins/dav/modules/dav.php

@@ -98,6 +98,10 @@ try {
     // CardDAV support
     $server->addPlugin(new CardDAV\Plugin());
 
+    // Support for the html frontend - comment in for debug purposes and open the endpoint
+    // URL in a web browser to browse the DAV tree.
+    // $server->addPlugin(new DAV\Browser\Plugin());
+
     // And off we go!
     $server->start();
 } catch (Throwable $e) {

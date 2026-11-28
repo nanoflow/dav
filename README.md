@@ -1,45 +1,98 @@
-# DAV Plugin for Admidio
+# DAV plugin for Admidio
 
-## Installation:
+This plugin provides a read-only CardDAV and CalDAV server for Admidio 6, built on
+[sabre/dav](https://sabre.io/dav/). It is a projection of the Admidio data onto the
+DAV model, not a DAV-native data store:
 
-### Using the zip file:
+- principals are the Admidio users with a login,
+- address books are the roles whose member profiles the requesting user may view,
+  and the cards are the vCards of their members,
+- calendars are the event categories visible to the requesting user, and their
+  events are handed out as iCalendar data - recurring events included, generated
+  by the same export service as the iCal download of the web interface.
 
-Unzip the dav plugin into the adm_plugins folder of your admidio installation.
+Every request answers with the data of the requesting user only: the basic
+authentication runs against the Admidio login, and the address books, calendars,
+cards and events are filtered by the rights of that user. The server is read-only:
+clients cannot create or modify anything.
 
-### Using git and composer:
+## Requirements
 
-- Clone the repository into the adm_plugins folder
-- run `composer install` inside the cloned repository
-- if you don't have composer installed you can unzip the vendor.zip file alternatively.
+- Admidio 6
+- PHP 8.2 or newer
+- [Composer](https://getcomposer.org) to install the sabre/dav library
+- HTTPS - the Apple clients refuse the basic authentication without TLS
 
-## Service Discovery:
+## Installation
 
-you probably want to improve the discovery of your dav server by adding the following redirects to your webserver:
+### Using git and Composer
 
-/.well-known/caldav -> /adm_plugins/dav/server.php
-/.well-known/carddav -> /adm_plugins/dav/server.php
+- Clone this repository into the `plugins` folder of your Admidio installation.
+- Run `composer install --no-dev` inside the cloned repository.
+- Open the plugin manager of Admidio and install and enable the plugin there.
+- Enable **CardDAV/CalDAV server** on the preferences page of the plugin
+  (setting `dav_plugin_enabled`).
 
-also ssl encryption is mandatory e.g. for access with the macOS calendar and the used basic authentication.
+### Using the zip file
 
-this can be done e.g. by putting a .htaccess file in the root of your website with the following content:
+Unzip the plugin into the `plugins` folder of your Admidio installation. A release
+zip contains the sabre/dav library - `composer install` is only needed when you
+install from git.
 
-```
-RewriteEngine On
-RewriteCond %{HTTPS} !=on
-RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
-Redirect 302 /.well-known/carddav /adm_plugins/dav/server.php
-Redirect 302 /.well-known/caldav /adm_plugins/dav/server.php
-```
+## The endpoint
+
+All DAV requests are answered by one script:
+
+    https://<your-admidio>/plugins/dav/modules/dav.php
+
+Clients authenticate with HTTP basic auth: the username and password of the Admidio
+login. Two caveats:
+
+- Failed logins count into the invalid-login counter of Admidio: a client retrying
+  with a wrong password can lock the account, exactly like repeated wrong logins on
+  the login page.
+- A user with a mandatory second factor (TOTP) cannot log in: basic auth has no path
+  for the one-time password.
+
+## Service discovery (optional)
+
+CardDAV and CalDAV clients that are given only the host name ask for
+`/.well-known/carddav` and `/.well-known/caldav` (RFC 6764). Redirects from there to
+the endpoint let such clients find the server on their own.
+
+This is optional: every client also accepts the full endpoint URL entered by hand,
+and Thunderbird ignores the redirects entirely.
+
+**Apache** - put a `.htaccess` file into the root of your website (or add the lines
+to your vhost configuration). This repository ships the file
+[htaccess.example](htaccess.example) for that: copy it, adjust the paths if your
+Admidio is not installed in the root of your website, and rename it to `.htaccess`:
+
+    Redirect 302 /.well-known/carddav /plugins/dav/modules/dav.php
+    Redirect 302 /.well-known/caldav  /plugins/dav/modules/dav.php
+
+**nginx** - nginx has no per-directory configuration; add the locations to your
+server block. This repository ships the file [nginx.example](nginx.example) with
+them, including the hosting-panel caveat:
+
+    location = /.well-known/carddav { return 302 /plugins/dav/modules/dav.php; }
+    location = /.well-known/caldav  { return 302 /plugins/dav/modules/dav.php; }
 
 ### Debugging
 
-you can enable the Sabre DAV browser plugin for debuging in the dav/server.php file.
+For a look at the raw DAV tree, enable the browser plugin of sabre/dav: comment in
+the `DAV\Browser\Plugin` line in `modules/dav.php` and open the endpoint URL in a
+web browser.
 
-Further information in the [Sabre documentation](https://sabre.io/dav/)
+Further information in the [sabre/dav documentation](https://sabre.io/dav/).
 
 ## Client configuration
 
-### CalDAV (calendars):
+In the following, the server/location entries accept either the full endpoint URL
+`https://<your-admidio>/plugins/dav/modules/dav.php`, or just your Admidio URL if
+the autodiscovery redirects above are configured.
+
+### CalDAV (calendars)
 
 #### iOS (18.5)
 
@@ -54,7 +107,7 @@ Further information in the [Sabre documentation](https://sabre.io/dav/)
   - Description: The Name you want to give the calendar
 - Next
 
-#### MacOS Calendar (Sequoia 15.5):
+#### macOS Calendar (Sequoia 15.5)
 
 - open the calendar app
 - go to Calendar/Add Account
@@ -67,7 +120,7 @@ Further information in the [Sabre documentation](https://sabre.io/dav/)
 - Sign In
 - All calendars that are available for your account will be added to the Calendar App
 
-#### Thunderbird (139.0.1):
+#### Thunderbird (139.0.1)
 
 - open the calendar in thunderbird
 - New Calendar
@@ -80,7 +133,7 @@ Further information in the [Sabre documentation](https://sabre.io/dav/)
 - Select the calendars that you want to subscribe to
 - Click 'Subscribe'
 
-### CardDAV (contacts):
+### CardDAV (contacts)
 
 #### iOS (18.5)
 
@@ -90,12 +143,12 @@ Further information in the [Sabre documentation](https://sabre.io/dav/)
 - Add CardDAV Account
 - Enter the following information
   - Server: URL of your Admidio Installation (including https://)
-  - User: your Admidio User Name (take care of upper/lower case)
+  - User: Your Admidio User Name (take care of upper/lower case)
   - Password: Your Admidio Password
   - Description: The name you want to give this addressbook collection
 - Next
 
-#### MacOS Contacts
+#### macOS Contacts
 
 - Contacts/Add Account
 - Other Contacts Account...
@@ -105,9 +158,10 @@ Further information in the [Sabre documentation](https://sabre.io/dav/)
   - Username: Your Admidio User Name (take care of upper/lower case)
   - Password: Your Admidio Password
   - Server Address: URL of your Admidio Installation (including https://)
-- Only one addressbook is addedto the Contacts App, this is a known limitation of MacOS Contacts App
+- Only one addressbook is added to the Contacts App, this is a known limitation of
+  the macOS Contacts App
 
-#### Thunderbird (139.0.1):
+#### Thunderbird (139.0.1)
 
 - Open the thunderbird address book
 - Add CardDAV Address Book
