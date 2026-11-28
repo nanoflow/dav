@@ -53,6 +53,6 @@ After protocol-level changes, re-validate the README's client matrix
 
 Discuss with the maintainer before implementing:
 
-- [ ] A combined "all members" addressbook for clients that only show one
+- [x] A combined "all members" addressbook for clients that only show one
   book (macOS Contacts).
 - [ ] RFC 6578 sync-token support.

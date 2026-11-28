@@ -9,6 +9,7 @@ use Sabre\DAV\Exception\NotImplemented;
 use Sabre\DAV\PropPatch;
 
 use Admidio\Infrastructure\Language;
+use Admidio\Infrastructure\Plugins\PluginRegistry;
 use Admidio\Roles\Entity\ListConfiguration;
 use Admidio\Roles\Entity\Role;
 use Admidio\Roles\ValueObject\ListData;
@@ -17,13 +18,87 @@ use Admidio\Users\Entity\User;
 /**
  * Admidio CardDAV backend.
  *
- * Every role the requesting user may view the profiles of is exposed as an address book; the
- * cards are the vCards of its members. The id of an address book is the UUID of its role, so
- * the ids Admidio hands out here are UUIDs, not the database ids of other backends.
+ * The roles the administrator made available are exposed as address books, reduced to the
+ * ones whose member profiles the requesting user may view; the cards are the vCards of their
+ * members. The id of an address book is the UUID of its role, so the ids Admidio hands out
+ * here are UUIDs, not the database ids of other backends. The one exception is the combined
+ * address book of the same roles, whose fixed id is COMBINED_ADDRESSBOOK_URI.
  */
 class CarddavBackend extends AbstractBackend
 {
     use BackendFunctions;
+
+    /**
+     * The id and URI of the combined address book. The ids of the other address books are the
+     * UUIDs of their roles, 36 characters long, so this name cannot collide with one of them.
+     *
+     * Apple Contacts synchronizes only one address book per account and picks the one with the
+     * lexically smallest URI - sabre documents the limitation at
+     * https://sabre.io/dav/clients/osx-addressbook/ without naming the pick rule; the rule was
+     * established by testing against macOS Sequoia, which takes the combined book with this
+     * URI and ignores both the order the server offers the books in and their display names.
+     * The "0-" prefix makes this URI sort ahead of every role UUID: those are hexadecimal,
+     * and after a leading "0" the hyphen is smaller than every hex character. The URI is
+     * invisible to the users, they see the display name of the book only.
+     */
+    public const COMBINED_ADDRESSBOOK_URI = '0-all-members';
+
+    /**
+     * @var array<int,array<int,string>> The roles that are address books, per user and cached
+     * for the request: the card methods ask for them once per card.
+     */
+    protected array $addressBookRoleUuidsCache = array();
+
+    /**
+     * The values of the settings this plugin declares in its manifest.
+     * @return array<string,mixed>
+     */
+    protected function getSettingValues(): array
+    {
+        $plugin = PluginRegistry::get('dav');
+        return $plugin !== null ? $plugin->getSettingValues() : array();
+    }
+
+    /**
+     * The UUIDs of the roles that are address books for the requesting user: the roles the
+     * administrator made available on the preference page - all of them without a choice -
+     * reduced to the ones whose member profiles the user may view. Event participation roles
+     * are never part of it, like they are no address books of their own.
+     *
+     * @param User $user
+     * @return array<int,string> Array with role UUIDs
+     */
+    protected function getAddressBookRoleUuids(User $user): array
+    {
+        global $gDb;
+
+        $userId = (int) $user->getValue('usr_id', 'database');
+        if (isset($this->addressBookRoleUuidsCache[$userId])) {
+            return $this->addressBookRoleUuidsCache[$userId];
+        }
+
+        $configuredRoleIds = $this->getSettingValues()['dav_addressbook_roles'] ?? array();
+
+        $roleUuids = array();
+        foreach ($user->getRolesViewProfiles() as $roleUuid) {
+            $role = new Role($gDb);
+            if (!$role->readDataByUuid($roleUuid)) {
+                continue;
+            }
+            // Event participation roles are the participants of a single event, not address books.
+            if ($role->getValue('cat_name_intern') === 'EVENTS') {
+                continue;
+            }
+            if ($configuredRoleIds !== array()
+                && !in_array((int) $role->getValue('rol_id', 'database'), $configuredRoleIds, true)) {
+                continue;
+            }
+            $roleUuids[] = $roleUuid;
+        }
+
+        $this->addressBookRoleUuidsCache[$userId] = $roleUuids;
+        return $roleUuids;
+    }
 
     /**
      * Returns the list of addressbooks for a specific user.
@@ -34,7 +109,7 @@ class CarddavBackend extends AbstractBackend
      */
     public function getAddressBooksForUser($principalUri)
     {
-        global $gDb;
+        global $gDb, $gL10n;
 
         $user = $this->getUserByLoginName($this->getLoginNameFromPrincipalUri($principalUri));
         if ($user === null) {
@@ -42,18 +117,31 @@ class CarddavBackend extends AbstractBackend
         }
 
         // An address book hands out the profile data of its members, so the user needs the right
-        // to view the profiles of a role, not only its memberships.
-        $user->checkRolesRight();
-        $visibleRoleUuids = $user->getRolesViewProfiles();
+        // to view the profiles of a role, not only its memberships; the administrator chooses
+        // which roles are offered at all.
+        $addressBookRoleUuids = $this->getAddressBookRoleUuids($user);
+        if ($addressBookRoleUuids === array()) {
+            return [];
+        }
 
+        // The combined address book comes first: the clients that synchronize only one address
+        // book per account (Apple Contacts, see the README) pick the book with the lexically
+        // smallest URI, not the first book the server offers, so the book made for them must
+        // sort ahead of the role books. It is made of the same roles as the role books.
         $addressBooks = [];
-        foreach ($visibleRoleUuids as $roleUuid) {
+        if ($this->getSettingValues()['dav_combined_addressbook_enabled'] ?? false) {
+            $addressBooks[] = [
+                'id' => self::COMBINED_ADDRESSBOOK_URI,
+                'uri' => self::COMBINED_ADDRESSBOOK_URI,
+                'principaluri' => $principalUri,
+                '{DAV:}displayname' => $gL10n->get('PLG_DAV_COMBINED_ADDRESSBOOK_NAME'),
+                '{' . CardDAV\Plugin::NS_CARDDAV . '}addressbook-description' => $gL10n->get('PLG_DAV_COMBINED_ADDRESSBOOK_DESC'),
+            ];
+        }
+
+        foreach ($addressBookRoleUuids as $roleUuid) {
             $role = new Role($gDb);
             if (!$role->readDataByUuid($roleUuid)) {
-                continue;
-            }
-            // Event participation roles are the participants of a single event, not address books.
-            if ($role->getValue('cat_name_intern') === 'EVENTS') {
                 continue;
             }
 
@@ -136,7 +224,7 @@ class CarddavBackend extends AbstractBackend
      */
     public function getCards($addressbookId)
     {
-        global $gDb;
+        global $gCurrentUser, $gDb;
 
         // The members of the role, read through the member list of Admidio so that the same
         // users appear here as in the web interface. The UUID of every member comes with the
@@ -146,9 +234,22 @@ class CarddavBackend extends AbstractBackend
         $list = new ListConfiguration($gDb);
         $list->addColumn('usr_login_name');
 
+        $roleUuids = array();
+        if ((string) $addressbookId === self::COMBINED_ADDRESSBOOK_URI) {
+            // The members of all the roles the combined address book is made of; a user who is
+            // member of several of them appears once, the list selects the users DISTINCT.
+            $roleUuids = $this->getAddressBookRoleUuids($gCurrentUser);
+        } elseif (in_array((string) $addressbookId, $this->getAddressBookRoleUuids($gCurrentUser), true)) {
+            $roleUuids = array((string) $addressbookId);
+        } else {
+            // The book is not one of the roles offered to the requesting user, so its members
+            // are none of their business - the same check getCard makes for every single card.
+            return array();
+        }
+
         $listData = new ListData();
         $listData->setDataByConfiguration($list, array(
-            'showRolesMembers' => array((string) $addressbookId),
+            'showRolesMembers' => $roleUuids,
             'showUserUUID' => true
         ));
 
@@ -179,19 +280,36 @@ class CarddavBackend extends AbstractBackend
     {
         global $gCurrentUser, $gDb;
 
-        // The requesting user must still have the right to view the profiles of this role; the
-        // list of address books alone would not protect a direct request for a card.
-        if (!in_array((string) $addressBookId, $gCurrentUser->getRolesViewProfiles(), true)) {
-            return false;
-        }
-
         $user = new User($gDb);
         if (!$user->readDataByUuid(str_replace('.vcf', '', $cardUri))) {
             return false;
         }
 
-        if (!$user->isMemberOfRole($this->getRoleId((string) $addressBookId))) {
-            return false;
+        if ((string) $addressBookId === self::COMBINED_ADDRESSBOOK_URI) {
+            // The requesting user must still have the right to view the profiles of every role
+            // the card is read through here; the list of address books alone would not protect
+            // a direct request for a card. A member of several of the roles appears in the
+            // combined address book once, but is read through any one of them.
+            $isMemberOfAddressBookRole = false;
+            foreach ($this->getAddressBookRoleUuids($gCurrentUser) as $roleUuid) {
+                if ($user->isMemberOfRole($this->getRoleId($roleUuid))) {
+                    $isMemberOfAddressBookRole = true;
+                    break;
+                }
+            }
+            if (!$isMemberOfAddressBookRole) {
+                return false;
+            }
+        } else {
+            // The requesting user must still have the right to view the profiles of this role;
+            // the list of address books alone would not protect a direct request for a card.
+            if (!in_array((string) $addressBookId, $this->getAddressBookRoleUuids($gCurrentUser), true)) {
+                return false;
+            }
+
+            if (!$user->isMemberOfRole($this->getRoleId((string) $addressBookId))) {
+                return false;
+            }
         }
 
         $lastModified = $user->getValue('usr_timestamp_change', 'database') ?: $user->getValue('usr_timestamp_create', 'database');

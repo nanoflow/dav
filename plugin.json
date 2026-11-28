@@ -25,6 +25,18 @@
             },
             "label": "PLG_DAV_PREFERENCES_ENABLED",
             "description": "PLG_DAV_PREFERENCES_ENABLED_DESC"
+        },
+        "dav_addressbook_roles": {
+            "type": "roles",
+            "default": [],
+            "label": "PLG_DAV_PREFERENCES_ADDRESSBOOK_ROLES",
+            "description": "PLG_DAV_PREFERENCES_ADDRESSBOOK_ROLES_DESC"
+        },
+        "dav_combined_addressbook_enabled": {
+            "type": "boolean",
+            "default": true,
+            "label": "PLG_DAV_PREFERENCES_COMBINED_ADDRESSBOOK",
+            "description": "PLG_DAV_PREFERENCES_COMBINED_ADDRESSBOOK_DESC"
         }
     }
 }

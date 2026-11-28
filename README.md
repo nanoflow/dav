@@ -5,8 +5,11 @@ This plugin provides a read-only CardDAV and CalDAV server for Admidio 6, built 
 DAV model, not a DAV-native data store:
 
 - principals are the Admidio users with a login,
-- address books are the roles whose member profiles the requesting user may view,
-  and the cards are the vCards of their members,
+- address books are the roles the administrator made available and whose
+  member profiles the requesting user may view, and the cards are the
+  vCards of their members. A combined address book with the members of the
+  same roles is offered as well, for the clients that synchronize only one
+  address book per account,
 - calendars are the event categories visible to the requesting user, and their
   events are handed out as iCalendar data - recurring events included, generated
   by the same export service as the iCal download of the web interface.
@@ -169,8 +172,16 @@ the autodiscovery redirects above are configured.
   - Username: Your Admidio User Name (take care of upper/lower case)
   - Password: Your Admidio Password
   - Server Address: URL of your Admidio Installation (including https://)
-- Only one addressbook is added to the Contacts App, this is a known limitation of
-  the macOS Contacts App
+- The macOS Contacts App synchronizes only one address book per account, a
+  long-known limitation (see the
+  [sabre client notes](https://sabre.io/dav/clients/osx-addressbook/)), and
+  it picks the address book with the lexically smallest URI. The plugin
+  offers a combined address book (default name "All members") whose URI is
+  made to sort ahead of every role book, so it is the one Apple takes. The
+  administrator chooses on the preference page of the plugin which roles
+  are offered as address books; the combined address book is made of the
+  same roles, and every user sees only the members whose profiles they may
+  view.
 
 #### Thunderbird (139.0.1)
 
