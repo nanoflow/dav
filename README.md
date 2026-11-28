@@ -59,6 +59,12 @@ header to PHP-FPM on its own, and the DAV authentication needs it. The
 [nginx.example](nginx.example) file shows it together with the autodiscovery
 locations.
 
+The names of the address books and calendars follow the language rules of
+Admidio: there is no member-specific language, so every request is answered in
+the system language, negotiated with the `Accept-Language` header the client
+sends - a client set to English shows the names of the default categories in
+English, a German one shows them in German.
+
 ## Service discovery (optional)
 
 CardDAV and CalDAV clients that are given only the host name ask for
