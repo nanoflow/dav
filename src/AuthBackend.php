@@ -30,6 +30,7 @@ class AuthBackend extends AbstractBasic
 
         $user = $this->getUserByLoginName($username);
         if ($user === null) {
+            error_log('Dav plugin: login of "' . preg_replace('/\s+/', ' ', $username) . '" failed: no such user or user not valid');
             return false;
         }
 
@@ -41,7 +42,11 @@ class AuthBackend extends AbstractBasic
             if (!$user->checkLogin($password, updateSessionCookies: false, updateHash: false)) {
                 return false;
             }
-        } catch (\Throwable) {
+        } catch (\Throwable $e) {
+            // For the client this is a plain 401 like any wrong password. The reason goes to the
+            // error log, because the administrator must be able to see it: a locked account after
+            // too many attempts, a TOTP secret the basic auth cannot supply, a deactivated user.
+            error_log('Dav plugin: login of "' . preg_replace('/\s+/', ' ', $username) . '" failed: ' . $e->getMessage());
             return false;
         }
 
