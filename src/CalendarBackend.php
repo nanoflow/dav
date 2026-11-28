@@ -1,32 +1,29 @@
 <?php
-
 declare(strict_types=1);
 
+namespace AdmidioPlugin\Dav;
 
 use Admidio\Categories\Entity\Category;
-use Admidio\Events\ValueObject\Participants;
-use Admidio\Roles\Entity\Role;
-use Admidio\Events\Entity\Event;
+use Admidio\Events\Repository\EventRepository;
+use Admidio\Events\Service\EventICalExportService;
 
-use Admidio\Users\Entity\User;
-use Eluceo\iCal\Domain\Entity\Attendee;
-use Eluceo\iCal\Domain\ValueObject\EmailAddress;
-use Eluceo\iCal\Domain\ValueObject\Organizer;
 use Sabre\CalDAV\Backend\AbstractBackend;
 use Sabre\CalDAV\Plugin;
-
 use Sabre\CalDAV\Xml\Property\SupportedCalendarComponentSet;
 use Sabre\DAV\Exception\NotImplemented;
-
 
 /**
  * Admidio CalDAV backend.
  *
- * This backend is used to connect Sabre DAV to Admidio.
+ * This backend is used to connect Sabre DAV to Admidio. Every event category the requesting
+ * user may see is exposed as a calendar; the calendar objects are the iCal representations
+ * of its events, built by the same export service that answers the iCal download of Admidio
+ * itself, so recurring events are handled identically here. The id of a calendar is the UUID
+ * of its event category.
  */
-class AdmCalendarBackend extends AbstractBackend
+class CalendarBackend extends AbstractBackend
 {
-    use AdmBackendFunctions;
+    use BackendFunctions;
 
     /**
      * Returns a list of calendars for a principal.
@@ -57,19 +54,23 @@ class AdmCalendarBackend extends AbstractBackend
     {
         global $gDb;
 
-        $user = new User($gDb, userId: $this->getUserId($principalUri));
+        $user = $this->getUserByLoginName($this->getLoginNameFromPrincipalUri($principalUri));
+        if ($user === null) {
+            return [];
+        }
+
         $user->checkRolesRight();
         $visibleCalendarIds = $user->getAllVisibleCategories('EVT');
 
         $calendars = [];
         foreach ($visibleCalendarIds as $calendarId) {
             $calendar = new Category($gDb, $calendarId);
-            $calendarUuid = $calendar->getValue('cat_uuid');
-            $calendarName = $calendar->getValue('cat_name');
+            $calendarId = $calendar->getValue('cat_uuid', 'database');
+            $calendarName = $calendar->getValue('cat_name', 'database');
 
             $calendars[] = [
-                'id' => $calendarUuid,
-                'uri' => $calendarUuid,
+                'id' => $calendarId,
+                'uri' => $calendarId,
                 "{DAV:}displayname" => $calendarName,
                 'principaluri' => $principalUri,
                 '{http://sabredav.org/ns}read-only' => 1,
@@ -99,9 +100,9 @@ class AdmCalendarBackend extends AbstractBackend
     /**
      * Delete a calendar and all it's objects.
      *
-     * @param mixed $calendarUuid
+     * @param mixed $calendarId
      */
-    public function deleteCalendar($calendarUuid)
+    public function deleteCalendar($calendarId)
     {
         throw new NotImplemented('Deleting calendars is not supported');
     }
@@ -134,36 +135,21 @@ class AdmCalendarBackend extends AbstractBackend
      * used/fetched to determine these numbers. If both are specified the
      * amount of times this is needed is reduced by a great degree.
      *
-     * @param mixed $calendarUuid
+     * @param mixed $calendarId
      *
      * @return array
      */
-    public function getCalendarObjects($calendarUuid)
+    public function getCalendarObjects($calendarId)
     {
-        global $gDb;
-
-        $calendar = new Category($gDb);
-        $calendar->readDataByUuid($calendarUuid);
-        $events = new ModuleEvents();
-        $events->setCalendarNames(arrCalendarNames: [$calendar->getValue('cat_name')]);
-        $eventsResult = $events->getDataSet();
-
         $result = [];
-        foreach ($eventsResult['recordset'] as $event) {
-            $lastModified = new DateTime($event['dat_timestamp_change'] ?? $event['dat_timestamp_create']);
-            if ($event['dat_rol_id']) {
-                $role = new Role($gDb, $event['dat_rol_id']);
-                $attendeesLastModified = $this->getParticipantChangeDate($role->getValue('rol_uuid'));
-                if ($attendeesLastModified > $lastModified) {
-                    $lastModified = $attendeesLastModified;
-                }
-            }
+        foreach ($this->findEvents($calendarId)->getDataSet()['recordset'] as $event) {
+            $lastModified = strtotime((string)($event['dat_timestamp_change'] ?: $event['dat_timestamp_create']));
 
             $result[] = [
                 'id' => $event['dat_id'],
                 'uri' => $event['dat_uuid'] . '.ics',
-                'lastmodified' => $lastModified->getTimestamp(),
-                'component' => strtolower('VEVENT'),
+                'lastmodified' => $lastModified,
+                'component' => 'vevent',
             ];
         }
         return $result;
@@ -181,87 +167,36 @@ class AdmCalendarBackend extends AbstractBackend
      *
      * This method must return null if the object did not exist.
      *
-     * @param mixed  $calendarUuid
+     * @param mixed  $calendarId
      * @param string $objectUri
      *
      * @return array|null
      */
-    public function getCalendarObject($calendarUuid, $objectUri)
+    public function getCalendarObject($calendarId, $objectUri)
     {
-        global $gDb, $gCurrentUser;
+        global $gDb, $gTimezone;
 
-        $calendar = new Category($gDb);
-        $calendar->readDataByUuid($calendarUuid);
+        $repository = $this->findEvents($calendarId);
+        $repository->setEventUuid(str_replace('.ics', '', $objectUri));
 
-        $eventUuid = str_replace('.ics', '', $objectUri);
-
-        $event = new Event($gDb);
-        $event->readDataByUuid($eventUuid);
-
-        $lastModified = new DateTime($event->getValue('dat_timestamp_change') ?? $event->getValue('dat_timestamp_create'));
-
-        $iCalEvent = new Eluceo\iCal\Domain\Entity\Event(new Eluceo\iCal\Domain\ValueObject\UniqueIdentifier($eventUuid));
-        $iCalEvent->setSummary($event->getValue('dat_headline'));
-        $iCalEvent->setDescription(strip_tags($event->getValue('dat_description')));
-        $iCalEvent->setLocation(new \Eluceo\iCal\Domain\ValueObject\Location($event->getValue('dat_location')));
-
-        $iCalEvent->touch(new Eluceo\iCal\Domain\ValueObject\Timestamp(new DateTimeImmutable($lastModified->format('c'))));
-
-        if ($event->getValue('dat_all_day')) {
-            if ($event->getValue('dat_begin', 'Y-m-d') === $event->getValue('dat_end', 'Y-m-d')) {
-                $iCalEvent->setOccurrence(new \Eluceo\iCal\Domain\ValueObject\SingleDay(
-                    new \Eluceo\iCal\Domain\ValueObject\Date(new DateTimeImmutable($event->getValue('dat_begin', 'Y-m-d')))
-                ));
-            } else {
-                $iCalEvent->setOccurrence(new \Eluceo\iCal\Domain\ValueObject\MultiDay(
-                    new \Eluceo\iCal\Domain\ValueObject\Date(new DateTimeImmutable($event->getValue('dat_begin', 'Y-m-d'))),
-                    new \Eluceo\iCal\Domain\ValueObject\Date(new DateTimeImmutable($event->getValue('dat_end', 'Y-m-d')))
-                ));
-            }
-        } else {
-            $iCalEvent->setOccurrence(new \Eluceo\iCal\Domain\ValueObject\TimeSpan(
-                new \Eluceo\iCal\Domain\ValueObject\DateTime(new DateTimeImmutable($event->getValue('dat_begin', 'Y-m-d H:i:s')), false),
-                new \Eluceo\iCal\Domain\ValueObject\DateTime(new DateTimeImmutable($event->getValue('dat_end', 'Y-m-d H:i:s')), false)
-            ));
-        }
-        if ($event->allowedToParticipate()) {
-            $roleId = (int) $event->getValue('dat_rol_id');
-            if ($gCurrentUser->hasRightViewRole($roleId)) {
-                $participants = new Participants($gDb, $roleId);
-                $participantsArray = $participants->getParticipantsArray();
-
-                $attendees = [];
-                foreach ($participantsArray as $participant) {
-                    $user = new User($gDb, userId: $participant['usrId']);
-                    $email = new EmailAddress($user->getValue('EMAIL') ?: 'unknown@example.com');
-                    $attendee = new Attendee($email);
-                    $attendee->setParticipationStatus($this->mapParticipationStatus($participant["approved"]));
-                    $displayName = trim($user->getValue('FIRST_NAME') . ' ' . $user->getValue('LAST_NAME'));
-                    $attendee->setDisplayName($displayName);
-                    $attendees[] = $attendee;
-                    if ($participant["leader"]) {
-                        $organizer = new Organizer($email);
-                        $iCalEvent->setOrganizer($organizer); // iCal only allows one organizer per event
-                    }
-                }
-                $iCalEvent->setAttendees($attendees);
-            }
-            $attendeesLastModified = $this->getParticipantChangeDate($roleId);
-            if ($attendeesLastModified > $lastModified) {
-                $lastModified = $attendeesLastModified;
-            }
+        // The repository only reads events of categories the requesting user may see, so an
+        // invisible event is answered as "not found" here.
+        $eventRecords = $repository->getDataSet()['recordset'];
+        if (count($eventRecords) === 0) {
+            return null;
         }
 
-        $calendar = new Eluceo\iCal\Domain\Entity\Calendar([$iCalEvent]);
-        $componentFactory = new Eluceo\iCal\Presentation\Factory\CalendarFactory();
-        $calendarData = strval($componentFactory->createCalendar($calendar));
+        $event = $eventRecords[0];
+        $lastModified = strtotime((string)($event['dat_timestamp_change'] ?: $event['dat_timestamp_create']));
+
+        $calendarData = (string) (new EventICalExportService($gDb, $gTimezone))->createCalendar(array($event));
 
         return [
-            'id' => $event->getValue('dat_id'),
-            'uri' => $event->getValue('dat_uuid') . '.ics',
-            'lastmodified' => (int) $lastModified->getTimestamp(),
+            'id' => $event['dat_id'],
+            'uri' => $event['dat_uuid'] . '.ics',
+            'lastmodified' => $lastModified,
             'calendardata' => $calendarData,
-            'component' => strtolower('VEVENT'),
+            'component' => 'vevent',
         ];
     }
 
@@ -278,15 +213,15 @@ class AdmCalendarBackend extends AbstractBackend
      * calendar-data. If the result of a subsequent GET to this object is not
      * the exact same as this request body, you should omit the ETag.
      *
-     * @param mixed  $calendarUuid
+     * @param mixed  $calendarId
      * @param string $objectUri
      * @param string $calendarData
      *
      * @return string|null
      */
-    public function createCalendarObject($calendarUuid, $objectUri, $calendarData)
+    public function createCalendarObject($calendarId, $objectUri, $calendarData)
     {
-        throw new NotImplemented(message: 'Creating calendar objects is not supported');
+        throw new NotImplemented('Creating calendar objects is not supported');
     }
 
     /**
@@ -302,15 +237,15 @@ class AdmCalendarBackend extends AbstractBackend
      * calendar-data. If the result of a subsequent GET to this object is not
      * the exact same as this request body, you should omit the ETag.
      *
-     * @param mixed  $calendarUuid
+     * @param mixed  $calendarId
      * @param string $objectUri
      * @param string $calendarData
      *
      * @return string|null
      */
-    public function updateCalendarObject($calendarUuid, $objectUri, $calendarData)
+    public function updateCalendarObject($calendarId, $objectUri, $calendarData)
     {
-        throw new NotImplemented(message: 'Updating calendar objects is not supported');
+        throw new NotImplemented('Updating calendar objects is not supported');
     }
 
     /**
@@ -318,11 +253,28 @@ class AdmCalendarBackend extends AbstractBackend
      *
      * The object uri is only the basename, or filename and not a full path.
      *
-     * @param mixed  $calendarUuid
+     * @param mixed  $calendarId
      * @param string $objectUri
      */
-    public function deleteCalendarObject($calendarUuid, $objectUri)
+    public function deleteCalendarObject($calendarId, $objectUri)
     {
         throw new NotImplemented('Deleting calendar objects is not supported');
+    }
+
+    /**
+     * The events of one event category, restricted to the events the requesting user may see.
+     * @param string $calendarId
+     * @return EventRepository
+     */
+    private function findEvents(string $calendarId): EventRepository
+    {
+        global $gDb;
+
+        $repository = new EventRepository($gDb);
+        $repository->setCategoryUuid($calendarId);
+        $repository->setMode('all');
+        $repository->setDateRange();
+
+        return $repository;
     }
 }

@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<resources>
+  <string name="PLG_DAV_HEADLINE">CardDAV/CalDAV</string>
+  <string name="PLG_DAV_DESCRIPTION">This plugin provides the members and events of the organization as read-only CardDAV address books and CalDAV calendars, so that CardDAV/CalDAV clients (iOS, macOS, Thunderbird) can subscribe to them.</string>
+  <string name="PLG_DAV_PREFERENCES_ENABLED">CardDAV/CalDAV server</string>
+  <string name="PLG_DAV_PREFERENCES_ENABLED_DESC">Allows users to subscribe to the roles of the organization as address books and to the event categories as calendars with a CardDAV/CalDAV client. The server answers at plugins/dav/modules/dav.php and hands out the data of the requesting user only.</string>
+</resources>

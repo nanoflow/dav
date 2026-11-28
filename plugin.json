@@ -1,0 +1,30 @@
+{
+    "name": "PLG_DAV_HEADLINE",
+    "description": "PLG_DAV_DESCRIPTION",
+    "version": "1.0.0-dev",
+    "author": "nanoflow",
+    "url": "https://github.com/nanoflow/dav",
+    "icon": "bi-calendar3",
+    "requires": {
+        "admidio": ">=6.0",
+        "php": ">=8.2"
+    },
+    "autoload": {
+        "AdmidioPlugin\\Dav\\": "src/"
+    },
+    "preferences": {
+        "section": "extensions"
+    },
+    "settings": {
+        "dav_plugin_enabled": {
+            "type": "enum",
+            "default": "1",
+            "values": {
+                "0": "SYS_DISABLED",
+                "1": "SYS_ENABLED"
+            },
+            "label": "PLG_DAV_PREFERENCES_ENABLED",
+            "description": "PLG_DAV_PREFERENCES_ENABLED_DESC"
+        }
+    }
+}

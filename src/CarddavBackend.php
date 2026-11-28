@@ -1,4 +1,7 @@
 <?php
+declare(strict_types=1);
+
+namespace AdmidioPlugin\Dav;
 
 use Sabre\CardDAV\Backend\AbstractBackend;
 use Sabre\CardDAV;
@@ -6,17 +9,20 @@ use Sabre\DAV\Exception\NotImplemented;
 use Sabre\DAV\PropPatch;
 
 use Admidio\Roles\Entity\ListConfiguration;
+use Admidio\Roles\Entity\Role;
 use Admidio\Roles\ValueObject\ListData;
 use Admidio\Users\Entity\User;
-use Admidio\Roles\Entity\Role;
-
 
 /**
  * Admidio CardDAV backend.
+ *
+ * Every role the requesting user may view the profiles of is exposed as an address book; the
+ * cards are the vCards of its members. The id of an address book is the UUID of its role, so
+ * the ids Admidio hands out here are UUIDs, not the database ids of other backends.
  */
-class AdmCarddavBackend extends AbstractBackend
+class CarddavBackend extends AbstractBackend
 {
-    use AdmBackendFunctions;
+    use BackendFunctions;
 
     /**
      * Returns the list of addressbooks for a specific user.
@@ -29,32 +35,35 @@ class AdmCarddavBackend extends AbstractBackend
     {
         global $gDb;
 
-        $usrLoginName = str_replace('principals/', '', $principalUri);
-        $user = new User($gDb, userId: $this->getUserId($usrLoginName));
+        $user = $this->getUserByLoginName($this->getLoginNameFromPrincipalUri($principalUri));
+        if ($user === null) {
+            return [];
+        }
+
+        // An address book hands out the profile data of its members, so the user needs the right
+        // to view the profiles of a role, not only its memberships.
         $user->checkRolesRight();
-        $visibleRoleUuids = $user->getRolesViewMemberships();
+        $visibleRoleUuids = $user->getRolesViewProfiles();
 
         $addressBooks = [];
-
-        if ($visibleRoleUuids) {
-            foreach ($visibleRoleUuids as $roleUuid) {
-                $role = new Role($gDb);
-                $role->readDataByUuid($roleUuid);
-                $isEventRole = $role->getValue('cat_name_intern') === 'EVENTS';
-                if ($isEventRole) {
-                    continue;
-                }
-                $roleUuid = $role->getValue('rol_uuid');
-
-                $addressBook = [
-                    'id' => $roleUuid,
-                    'uri' => $roleUuid,
-                    'principaluri' => $principalUri,
-                    '{DAV:}displayname' => $role->getValue('rol_name'),
-                    '{' . CardDAV\Plugin::NS_CARDDAV . '}addressbook-description' => $role->getValue('rol_description'),
-                ];
-                $addressBooks[] = $addressBook;
+        foreach ($visibleRoleUuids as $roleUuid) {
+            $role = new Role($gDb);
+            if (!$role->readDataByUuid($roleUuid)) {
+                continue;
             }
+            // Event participation roles are the participants of a single event, not address books.
+            if ($role->getValue('cat_name_intern') === 'EVENTS') {
+                continue;
+            }
+
+            // The database format keeps the names as they are; sabre XML-escapes them itself.
+            $addressBooks[] = [
+                'id' => $role->getValue('rol_uuid', 'database'),
+                'uri' => $role->getValue('rol_uuid', 'database'),
+                'principaluri' => $principalUri,
+                '{DAV:}displayname' => $role->getValue('rol_name', 'database'),
+                '{' . CardDAV\Plugin::NS_CARDDAV . '}addressbook-description' => $role->getValue('rol_description', 'database'),
+            ];
         }
 
         return $addressBooks;
@@ -72,9 +81,9 @@ class AdmCarddavBackend extends AbstractBackend
      *
      * Read the PropPatch documentation for more info and examples.
      *
-     * @param string $addressBookUuid
+     * @param string $addressBookId
      */
-    public function updateAddressBook($addressBookUuid, PropPatch $propPatch)
+    public function updateAddressBook($addressBookId, PropPatch $propPatch)
     {
         throw new NotImplemented('Updating addressbooks is not supported');
     }
@@ -95,9 +104,9 @@ class AdmCarddavBackend extends AbstractBackend
     /**
      * Deletes an entire addressbook and all its contents.
      *
-     * @param int $addressBookUuid
+     * @param int $addressBookId
      */
-    public function deleteAddressBook($addressBookUuid)
+    public function deleteAddressBook($addressBookId)
     {
         throw new NotImplemented('Deleting addressbooks is not supported');
     }
@@ -118,28 +127,26 @@ class AdmCarddavBackend extends AbstractBackend
      * calculating them. If they are specified, you can also omit carddata.
      * This may speed up certain requests, especially with large cards.
      *
-     * @param mixed $addressbookUuid
+     * @param mixed $addressbookId
      *
      * @return array
      */
-    public function getCards($addressbookUuid)
+    public function getCards($addressbookId)
     {
         global $gDb;
 
+        // The members of the role, read through the member list of Admidio so that the same
+        // users appear here as in the web interface.
         $list = new ListConfiguration($gDb);
-        $list->addColumn('mem_usr_id');
+        $list->addColumn('usr_uuid');
 
         $listData = new ListData();
-        $listData->setDataByConfiguration($list, ['showRolesMembers' => [$addressbookUuid], 'showUserUUID' => true]);
-
-        $members = $listData->getData();
+        $listData->setDataByConfiguration($list, array('showRolesMembers' => array((string) $addressbookId)));
 
         $result = [];
-
-        foreach ($members as $member) {
-            $usrUuid = $member['usr_uuid'];
-            $card = $this->getCard($addressbookUuid, $usrUuid);
-            if ($card) {
+        foreach ($listData->getData() as $member) {
+            $card = $this->getCard($addressbookId, $member['usr_uuid'] . '.vcf');
+            if ($card !== false) {
                 $result[] = $card;
             }
         }
@@ -154,36 +161,37 @@ class AdmCarddavBackend extends AbstractBackend
      *
      * If the card does not exist, you must return false.
      *
-     * @param mixed  $addressBookUuid
+     * @param mixed  $addressBookId
      * @param string $cardUri
      *
-     * @return array | bool
+     * @return array|bool
      */
-    public function getCard($addressBookUuid, $cardUri)
+    public function getCard($addressBookId, $cardUri)
     {
-        global $gDb;
+        global $gCurrentUser, $gDb;
 
-        $usrUUID = str_replace('.vcf', '', $cardUri);
-
-        $user = new User($gDb);
-        $userExists = $user->readDataByUuid($usrUUID);
-        $user->getRoleMemberships();
-        $userHasRole = $user->isMemberOfRole($this->getRoleId($addressBookUuid));
-
-        if (!$userExists or !$userHasRole) {
+        // The requesting user must still have the right to view the profiles of this role; the
+        // list of address books alone would not protect a direct request for a card.
+        if (!in_array((string) $addressBookId, $gCurrentUser->getRolesViewProfiles(), true)) {
             return false;
         }
 
-        $carddata = $user->getVCard();
-        $lastModified = $user->getValue('usr_timestamp_change') ?: $user->getValue('usr_timestamp_create');
+        $user = new User($gDb);
+        if (!$user->readDataByUuid(str_replace('.vcf', '', $cardUri))) {
+            return false;
+        }
 
-        $card = [
-            'carddata' => $carddata,
-            'uri' => $user->getValue('usr_uuid') . '.vcf',
-            'lastmodified' => strtotime($lastModified)
+        if (!$user->isMemberOfRole($this->getRoleId((string) $addressBookId))) {
+            return false;
+        }
+
+        $lastModified = $user->getValue('usr_timestamp_change', 'database') ?: $user->getValue('usr_timestamp_create', 'database');
+
+        return [
+            'carddata' => $user->getVCard(),
+            'uri' => $user->getValue('usr_uuid', 'database') . '.vcf',
+            'lastmodified' => strtotime((string) $lastModified)
         ];
-
-        return $card;
     }
 
     /**
@@ -194,15 +202,15 @@ class AdmCarddavBackend extends AbstractBackend
      *
      * If the backend supports this, it may allow for some speed-ups.
      *
-     * @param mixed $addressBookUuid
+     * @param mixed $addressBookId
      *
      * @return array
      */
-    public function getMultipleCards($addressBookUuid, array $uris)
+    public function getMultipleCards($addressBookId, array $uris)
     {
         $cards = [];
         foreach ($uris as $uri) {
-            $cards[] = $this->getCard($addressBookUuid, $uri);
+            $cards[] = $this->getCard($addressBookId, $uri);
         }
         return $cards;
     }
@@ -227,13 +235,13 @@ class AdmCarddavBackend extends AbstractBackend
      *
      * If you don't return an ETag, you can just return null.
      *
-     * @param mixed  $addressBookUuid
+     * @param mixed  $addressBookId
      * @param string $cardUri
      * @param string $cardData
      *
      * @return string|null
      */
-    public function createCard($addressBookUuid, $cardUri, $cardData)
+    public function createCard($addressBookId, $cardUri, $cardData)
     {
         throw new NotImplemented('Creating cards is not supported');
     }
@@ -258,13 +266,13 @@ class AdmCarddavBackend extends AbstractBackend
      *
      * If you don't return an ETag, you can just return null.
      *
-     * @param mixed  $addressBookUuid
+     * @param mixed  $addressBookId
      * @param string $cardUri
      * @param string $cardData
      *
      * @return string|null
      */
-    public function updateCard($addressBookUuid, $cardUri, $cardData)
+    public function updateCard($addressBookId, $cardUri, $cardData)
     {
         throw new NotImplemented('Updating cards is not yet supported');
     }
@@ -272,12 +280,12 @@ class AdmCarddavBackend extends AbstractBackend
     /**
      * Deletes a card.
      *
-     * @param mixed  $addressBookUuid
+     * @param mixed  $addressBookId
      * @param string $cardUri
      *
      * @return bool
      */
-    public function deleteCard($addressBookUuid, $cardUri)
+    public function deleteCard($addressBookId, $cardUri)
     {
         throw new NotImplemented('Deleting cards is not supported');
     }

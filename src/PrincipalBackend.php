@@ -1,6 +1,7 @@
 <?php
-
 declare(strict_types=1);
+
+namespace AdmidioPlugin\Dav;
 
 use Sabre\DAV;
 use Sabre\DAVACL\PrincipalBackend\AbstractBackend;
@@ -8,19 +9,15 @@ use Sabre\DAV\Exception\NotImplemented;
 
 use Admidio\Roles\Entity\ListConfiguration;
 use Admidio\Roles\ValueObject\ListData;
-use Admidio\Users\Entity\User;
-
-$rootPath = dirname(dirname(__DIR__));
-$pluginFolder = basename(__DIR__);
 
 /**
  * Admidio principal backend.
  *
  * This backend provides the users with a login to admidio as principals for Sabre DAV.
  */
-class AdmPrincipalBackend extends AbstractBackend
+class PrincipalBackend extends AbstractBackend
 {
-    use AdmBackendFunctions;
+    use BackendFunctions;
 
     /**
      * Returns a list of principals based on a prefix.
@@ -39,27 +36,25 @@ class AdmPrincipalBackend extends AbstractBackend
      *
      * @return array
      */
-
-    /**
-     * A list of additional fields to support.
-     *
-     * @var array
-     */
-
     public function getPrincipalsByPrefix($prefixPath)
     {
-        global $gDb;
+        global $gDb, $gL10n;
 
+        // The members list of the organization, restricted to the users with a login name. The
+        // "not empty" condition goes through the translation system, so it works in every
+        // installed language.
         $list = new ListConfiguration($gDb);
-        $list->addColumn('usr_login_name', filter: 'Nicht leer');
+        $list->addColumn('usr_login_name', filter: $gL10n->get('SYS_NOT_EMPTY'));
 
         $listData = new ListData();
         $listData->setDataByConfiguration($list, []);
-        $members = $listData->getData();
 
         $principals = [];
-        foreach ($members as $member) {
-            $principals[] = $this->getPrincipalByPath($prefixPath . '/' . $member['usr_login_name']);
+        foreach ($listData->getData() as $member) {
+            $principal = $this->getPrincipalByPath($prefixPath . '/' . $member['usr_login_name']);
+            if ($principal !== null) {
+                $principals[] = $principal;
+            }
         }
         return $principals;
     }
@@ -71,24 +66,23 @@ class AdmPrincipalBackend extends AbstractBackend
      *
      * @param string $path
      *
-     * @return array
+     * @return array|null
      */
     public function getPrincipalByPath($path)
     {
-        global $gDb;
+        $user = $this->getUserByLoginName($this->getLoginNameFromPrincipalUri($path));
+        if ($user === null) {
+            return null;
+        }
 
-        $usrLoginName = explode(separator: '/', string: $path)[1]; // TODO review this
-
-        $user = new User($gDb, userId: $this->getUserId($usrLoginName));
-
-        $principal = [
-            'id' => $user->getValue('usr_uuid'),
-            'uri' => 'principals/' . $user->getValue('usr_login_name'),
-            '{DAV:}displayname' => $user->getValue('FIRST_NAME') . ' ' . $user->getValue('LAST_NAME'),
-            '{http://sabredav.org/ns}email-address' => $user->getValue('EMAIL'),
-        ];
-
-        return $principal;
+        // Everything is read in the database format: getValue() HTML-encodes text and localizes
+        // dates otherwise, and sabre does its own XML escaping when it serializes the response.
+        return array(
+            'id' => $user->getValue('usr_uuid', 'database'),
+            'uri' => 'principals/' . $user->getValue('usr_login_name', 'database'),
+            '{DAV:}displayname' => $user->getValue('FIRST_NAME', 'database') . ' ' . $user->getValue('LAST_NAME', 'database'),
+            '{http://sabredav.org/ns}email-address' => $user->getValue('EMAIL', 'database'),
+        );
     }
 
     /**
