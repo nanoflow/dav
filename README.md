@@ -176,8 +176,9 @@ the autodiscovery redirects above are configured.
   long-known limitation (see the
   [sabre client notes](https://sabre.io/dav/clients/osx-addressbook/)), and
   it picks the address book with the lexically smallest URI. The plugin
-  offers a combined address book (default name "All members") whose URI is
-  made to sort ahead of every role book, so it is the one Apple takes. The
+  offers a combined address book (named with the Admidio term "All
+  contacts", like the filter of the contact list) whose URI is made to
+  sort ahead of every role book, so it is the one Apple takes. The
   administrator chooses on the preference page of the plugin which roles
   are offered as address books; the combined address book is made of the
   same roles, and every user sees only the members whose profiles they may

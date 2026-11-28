@@ -41,7 +41,7 @@ class CarddavBackend extends AbstractBackend
      * and after a leading "0" the hyphen is smaller than every hex character. The URI is
      * invisible to the users, they see the display name of the book only.
      */
-    public const COMBINED_ADDRESSBOOK_URI = '0-all-members';
+    public const COMBINED_ADDRESSBOOK_URI = '0-all-contacts';
 
     /**
      * @var array<int,array<int,string>> The roles that are address books, per user and cached
@@ -134,7 +134,7 @@ class CarddavBackend extends AbstractBackend
                 'id' => self::COMBINED_ADDRESSBOOK_URI,
                 'uri' => self::COMBINED_ADDRESSBOOK_URI,
                 'principaluri' => $principalUri,
-                '{DAV:}displayname' => $gL10n->get('PLG_DAV_COMBINED_ADDRESSBOOK_NAME'),
+                '{DAV:}displayname' => $gL10n->get('SYS_ALL_CONTACTS'),
                 '{' . CardDAV\Plugin::NS_CARDDAV . '}addressbook-description' => $gL10n->get('PLG_DAV_COMBINED_ADDRESSBOOK_DESC'),
             ];
         }

@@ -8,6 +8,5 @@
   <string name="PLG_DAV_PREFERENCES_COMBINED_ADDRESSBOOK_DESC">Bietet zusätzlich zu den Adressbüchern der einzelnen Rollen ein kombiniertes Adressbuch an, das die Mitglieder derselben Rollen in einem Adressbuch vereint. Apple Kontakte synchronisiert nur ein Adressbuch pro CardDAV-Konto, über das kombinierte Adressbuch sind die Mitglieder trotzdem erreichbar. Jeder Nutzer sieht darin nur Mitglieder, deren Profile er sehen darf.</string>
   <string name="PLG_DAV_PREFERENCES_ADDRESSBOOK_ROLES">Rollen der Adressbücher (ohne Auswahl: alle)</string>
   <string name="PLG_DAV_PREFERENCES_ADDRESSBOOK_ROLES_DESC">Die Rollen, die als Adressbücher angeboten werden. Ohne Auswahl werden alle Rollen angeboten, deren Profile der anfragende Nutzer sehen darf; die Auswahl begrenzt die Adressbücher und das kombinierte Adressbuch auf diese Rollen.</string>
-  <string name="PLG_DAV_COMBINED_ADDRESSBOOK_NAME">Alle Mitglieder</string>
-  <string name="PLG_DAV_COMBINED_ADDRESSBOOK_DESC">Alle Mitglieder der angebotenen Rollen in einem Adressbuch.</string>
+  <string name="PLG_DAV_COMBINED_ADDRESSBOOK_DESC">Alle Kontakte der angebotenen Rollen in einem Adressbuch.</string>
 </resources>
