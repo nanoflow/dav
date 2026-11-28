@@ -151,9 +151,10 @@ class CarddavBackend extends AbstractBackend
                 'uri' => $role->getValue('rol_uuid', 'database'),
                 'principaluri' => $principalUri,
                 // The names of default roles can be translation IDs in the database, like the
-                // names of the default categories; the translation turns them into text.
-                '{DAV:}displayname' => Language::translateIfTranslationStrId($role->getValue('rol_name', 'database')),
-                '{' . CardDAV\Plugin::NS_CARDDAV . '}addressbook-description' => Language::translateIfTranslationStrId($role->getValue('rol_description', 'database')),
+                // names of the default categories; the translation turns them into text. Legacy
+                // values keep HTML entities, which the DAV clients would show literally.
+                '{DAV:}displayname' => $this->decodeHtmlEntities(Language::translateIfTranslationStrId($role->getValue('rol_name', 'database'))),
+                '{' . CardDAV\Plugin::NS_CARDDAV . '}addressbook-description' => $this->decodeHtmlEntities(Language::translateIfTranslationStrId($role->getValue('rol_description', 'database'))),
             ];
         }
 

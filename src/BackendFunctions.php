@@ -78,4 +78,17 @@ trait BackendFunctions
         }
         return (int) $role->getValue('rol_id');
     }
+
+    /**
+     * A text from the database for the DAV clients. Values written by older Admidio versions can
+     * keep HTML entities like &rsquo; in them: the web interface outputs them into HTML, where
+     * the browser resolves them, the DAV clients would show them literally. The entities are
+     * decoded here, like the CSV export of Admidio does with the same legacy values.
+     * @param string $value
+     * @return string
+     */
+    protected function decodeHtmlEntities(string $value): string
+    {
+        return html_entity_decode($value, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+    }
 }

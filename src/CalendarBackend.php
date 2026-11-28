@@ -68,8 +68,11 @@ class CalendarBackend extends AbstractBackend
             $calendar = new Category($gDb, $categoryNumericId);
             $calendarId = $calendar->getValue('cat_uuid', 'database');
             // The default categories keep their names as translation IDs in the database;
-            // only the translation turns them into text. Sabre XML-escapes the result itself.
-            $calendarName = Language::translateIfTranslationStrId($calendar->getValue('cat_name', 'database'));
+            // only the translation turns them into text. Sabre XML-escapes the result itself,
+            // and legacy values keep HTML entities, which the DAV clients would show literally.
+            $calendarName = $this->decodeHtmlEntities(
+                Language::translateIfTranslationStrId($calendar->getValue('cat_name', 'database'))
+            );
 
             $calendars[] = [
                 'id' => $calendarId,

@@ -77,11 +77,12 @@ class PrincipalBackend extends AbstractBackend
 
         // Everything is read in the database format: getValue() HTML-encodes text and localizes
         // dates otherwise, and sabre does its own XML escaping when it serializes the response.
+        // Legacy values keep HTML entities, which the DAV clients would show literally.
         return array(
             'id' => $user->getValue('usr_uuid', 'database'),
             'uri' => 'principals/' . $user->getValue('usr_login_name', 'database'),
-            '{DAV:}displayname' => $user->getValue('FIRST_NAME', 'database') . ' ' . $user->getValue('LAST_NAME', 'database'),
-            '{http://sabredav.org/ns}email-address' => $user->getValue('EMAIL', 'database'),
+            '{DAV:}displayname' => $this->decodeHtmlEntities($user->getValue('FIRST_NAME', 'database') . ' ' . $user->getValue('LAST_NAME', 'database')),
+            '{http://sabredav.org/ns}email-address' => $this->decodeHtmlEntities($user->getValue('EMAIL', 'database')),
         );
     }
 
