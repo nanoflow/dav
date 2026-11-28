@@ -8,6 +8,7 @@ use Sabre\CardDAV;
 use Sabre\DAV\Exception\NotImplemented;
 use Sabre\DAV\PropPatch;
 
+use Admidio\Infrastructure\Language;
 use Admidio\Roles\Entity\ListConfiguration;
 use Admidio\Roles\Entity\Role;
 use Admidio\Roles\ValueObject\ListData;
@@ -61,8 +62,10 @@ class CarddavBackend extends AbstractBackend
                 'id' => $role->getValue('rol_uuid', 'database'),
                 'uri' => $role->getValue('rol_uuid', 'database'),
                 'principaluri' => $principalUri,
-                '{DAV:}displayname' => $role->getValue('rol_name', 'database'),
-                '{' . CardDAV\Plugin::NS_CARDDAV . '}addressbook-description' => $role->getValue('rol_description', 'database'),
+                // The names of default roles can be translation IDs in the database, like the
+                // names of the default categories; the translation turns them into text.
+                '{DAV:}displayname' => Language::translateIfTranslationStrId($role->getValue('rol_name', 'database')),
+                '{' . CardDAV\Plugin::NS_CARDDAV . '}addressbook-description' => Language::translateIfTranslationStrId($role->getValue('rol_description', 'database')),
             ];
         }
 

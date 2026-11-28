@@ -6,6 +6,7 @@ namespace AdmidioPlugin\Dav;
 use Admidio\Categories\Entity\Category;
 use Admidio\Events\Repository\EventRepository;
 use Admidio\Events\Service\EventICalExportService;
+use Admidio\Infrastructure\Language;
 
 use Sabre\CalDAV\Backend\AbstractBackend;
 use Sabre\CalDAV\Plugin;
@@ -63,10 +64,12 @@ class CalendarBackend extends AbstractBackend
         $visibleCalendarIds = $user->getAllVisibleCategories('EVT');
 
         $calendars = [];
-        foreach ($visibleCalendarIds as $calendarId) {
-            $calendar = new Category($gDb, $calendarId);
+        foreach ($visibleCalendarIds as $categoryNumericId) {
+            $calendar = new Category($gDb, $categoryNumericId);
             $calendarId = $calendar->getValue('cat_uuid', 'database');
-            $calendarName = $calendar->getValue('cat_name', 'database');
+            // The default categories keep their names as translation IDs in the database;
+            // only the translation turns them into text. Sabre XML-escapes the result itself.
+            $calendarName = Language::translateIfTranslationStrId($calendar->getValue('cat_name', 'database'));
 
             $calendars[] = [
                 'id' => $calendarId,
