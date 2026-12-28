@@ -88,11 +88,11 @@ class PrincipalBackendTest extends DavTestCase
     }
 
     /**
-     * Test that a principal without an email address does not advertise an empty email property.
+     * Test that a principal without an email address does not advertise an empty mailto URI.
      *
-     * @testdox A principal without email omits the email address property
+     * @testdox A principal without email exposes its account UUID instead of an empty mailto address
      */
-    public function testPrincipalWithoutEmailOmitsEmailAddress(): void
+    public function testPrincipalWithoutEmailUsesUuidAddress(): void
     {
         $org = $this->createOrganization('davnoemail');
         $viewer = $this->createUser($org, 'davnoemailviewer');
@@ -103,7 +103,7 @@ class PrincipalBackendTest extends DavTestCase
 
             $this->assertIsArray($principal);
             $this->assertArrayNotHasKey('{http://sabredav.org/ns}email-address', $principal);
-            $this->assertArrayNotHasKey('{DAV:}alternate-URI-set', $principal);
+            $this->assertSame(array('urn:uuid:' . $target['usr_uuid']), $principal['{DAV:}alternate-URI-set']);
         });
     }
 
