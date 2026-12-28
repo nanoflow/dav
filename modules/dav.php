@@ -98,9 +98,12 @@ try {
     // CardDAV support
     $server->addPlugin(new CardDAV\Plugin());
 
-    // Support for the html frontend - comment in for debug purposes and open the endpoint
-    // URL in a web browser to browse the DAV tree.
-    // $server->addPlugin(new DAV\Browser\Plugin());
+    // The debug flag of adm_my_files/config.php switches on the html frontend of sabre/dav, which
+    // renders the DAV tree as HTML. It answers GET requests on collections with HTML instead
+    // of an error, so $gDebug is meant to be switched off again after debugging.
+    if ($gDebug) {
+        $server->addPlugin(new DAV\Browser\Plugin());
+    }
 
     // And off we go!
     $server->start();

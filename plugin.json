@@ -12,6 +12,7 @@
     "autoload": {
         "AdmidioPlugin\\Dav\\": "src/"
     },
+    "menu": false,
     "preferences": {
         "section": "extensions"
     },

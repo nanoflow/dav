@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace AdmidioPlugin\Dav;
 
 use Admidio\Categories\Entity\Category;
+use Admidio\Events\Repository\EventRecurrenceRepository;
 use Admidio\Events\Repository\EventRepository;
 use Admidio\Events\Service\EventICalExportService;
 use Admidio\Infrastructure\Language;
@@ -19,12 +20,25 @@ use Sabre\DAV\Exception\NotImplemented;
  * This backend is used to connect Sabre DAV to Admidio. Every event category the requesting
  * user may see is exposed as a calendar; the calendar objects are the iCal representations
  * of its events, built by the same export service that answers the iCal download of Admidio
- * itself, so recurring events are handled identically here. The id of a calendar is the UUID
- * of its event category.
+ * itself. The id of a calendar is the UUID of its event category.
+ *
+ * A recurring event is materialized in adm_events as a master row plus generated, modified and
+ * cancelled rows. CalDAV expects one calendar object resource per iCalendar UID, so the rows of
+ * one recurrence are folded into the resource of its master here. The export service then turns
+ * that complete row set into one resource with the recurring master VEVENT (RRULE),
+ * RECURRENCE-ID overrides and EXDATE cancellations.
  */
 class CalendarBackend extends AbstractBackend
 {
     use BackendFunctions;
+
+    /**
+     * Calendar objects of the current DAV request, keyed by calendar id and object uri. Sabre asks
+     * for the listing first and then for each object, so the grouped recurrence rows are cached
+     * for the request instead of being rebuilt for every single object.
+     * @var array<string, array<string, array{eventRow: array<string,mixed>, eventRecords: array<int,array<string,mixed>>}>>
+     */
+    private array $calendarObjects = array();
 
     /**
      * Returns a list of calendars for a principal.
@@ -147,17 +161,17 @@ class CalendarBackend extends AbstractBackend
      */
     public function getCalendarObjects($calendarId)
     {
-        $result = [];
-        foreach ($this->findEvents($calendarId)->getDataSet()['recordset'] as $event) {
-            $lastModified = strtotime((string)($event['dat_timestamp_change'] ?: $event['dat_timestamp_create']));
+        $result = array();
 
-            $result[] = [
-                'id' => $event['dat_id'],
-                'uri' => $event['dat_uuid'] . '.ics',
-                'lastmodified' => $lastModified,
+        foreach ($this->getCalendarObjectData((string)$calendarId) as $objectUri => $object) {
+            $result[] = array(
+                'id' => $object['eventRow']['dat_id'],
+                'uri' => $objectUri,
+                'lastmodified' => $this->getLastModifiedTimestamp($object['eventRecords']),
                 'component' => 'vevent',
-            ];
+            );
         }
+
         return $result;
     }
 
@@ -182,25 +196,20 @@ class CalendarBackend extends AbstractBackend
     {
         global $gDb, $gTimezone;
 
-        $repository = $this->findEvents($calendarId);
-        $repository->setEventUuid(str_replace('.ics', '', $objectUri));
-
-        // The repository only reads events of categories the requesting user may see, so an
-        // invisible event is answered as "not found" here.
-        $eventRecords = $repository->getDataSet()['recordset'];
-        if (count($eventRecords) === 0) {
+        $calendarObjects = $this->getCalendarObjectData((string)$calendarId);
+        if (!isset($calendarObjects[$objectUri])) {
+            // The uri no longer identifies a known object. Generated occurrences of a recurring
+            // event are not separate resources any more; their data belongs to the master object.
             return null;
         }
 
-        $event = $eventRecords[0];
-        $lastModified = strtotime((string)($event['dat_timestamp_change'] ?: $event['dat_timestamp_create']));
-
-        $calendarData = (string) (new EventICalExportService($gDb, $gTimezone))->createCalendar(array($event));
+        $object = $calendarObjects[$objectUri];
+        $calendarData = (string) (new EventICalExportService($gDb, $gTimezone))->createCalendar($object['eventRecords']);
 
         return [
-            'id' => $event['dat_id'],
-            'uri' => $event['dat_uuid'] . '.ics',
-            'lastmodified' => $lastModified,
+            'id' => $object['eventRow']['dat_id'],
+            'uri' => $objectUri,
+            'lastmodified' => $this->getLastModifiedTimestamp($object['eventRecords']),
             'calendardata' => $calendarData,
             'component' => 'vevent',
         ];
@@ -268,8 +277,219 @@ class CalendarBackend extends AbstractBackend
     }
 
     /**
+     * Build the calendar objects of one calendar, one object per iCalendar UID.
+     *
+     * Recurring events are materialized in adm_events as a master row plus generated, modified
+     * and cancelled rows. CalDAV expects one resource per UID, so all occurrences of a recurrence
+     * are folded into the resource of its master. The core export service turns that complete row
+     * set into the master VEVENT with RRULE, the RECURRENCE-ID overrides and the EXDATE
+     * cancellations.
+     *
+     * Standalone events become one object each, exactly like before recurring events existed.
+     *
+     * @param string $calendarId UUID of the event category
+     * @return array<string, array{eventRow: array<string,mixed>, eventRecords: array<int,array<string,mixed>>}>
+     */
+    private function getCalendarObjectData(string $calendarId): array
+    {
+        if (isset($this->calendarObjects[$calendarId])) {
+            return $this->calendarObjects[$calendarId];
+        }
+
+        $objects = array();
+        $recurrenceRows = array();
+
+        foreach ($this->findEvents($calendarId)->getDataSet()['recordset'] as $eventRecord) {
+            $recurrenceId = (int)($eventRecord['dat_evr_id'] ?? 0);
+
+            if ($recurrenceId === 0) {
+                $objects[$this->getObjectUri($eventRecord)] = array(
+                    'eventRow' => $eventRecord,
+                    'eventRecords' => array($eventRecord),
+                );
+                continue;
+            }
+
+            $recurrenceRows[$recurrenceId][] = $eventRecord;
+        }
+
+        foreach ($recurrenceRows as $recurrenceId => $rows) {
+            $masterRecord = $this->findRecurrenceMasterRecord($recurrenceId, $rows, $calendarId);
+            if ($masterRecord === null) {
+                continue;
+            }
+
+            $objects[$this->getObjectUri($masterRecord)] = array(
+                'eventRow' => $masterRecord,
+                'eventRecords' => $this->collectRecurrenceRecords($masterRecord, $rows),
+            );
+        }
+
+        $this->calendarObjects[$calendarId] = $objects;
+
+        return $objects;
+    }
+
+    /**
+     * Find the master row of a materialized recurrence inside one calendar.
+     *
+     * The master is normally part of the visible rows. When it is hidden (for example because the
+     * first occurrence was cancelled) the recurrence rule points to its id, and the event entity
+     * is read directly - but only if the master still belongs to the requested calendar.
+     *
+     * A recurrence whose master lives in another category (a single occurrence can be moved to
+     * another calendar) is not exposed here. Its UID belongs to the other calendar; exposing it
+     * would either leak the master event or create a duplicate UID in this collection.
+     *
+     * @param int $recurrenceId Technical id of the recurrence rule
+     * @param array<int,array<string,mixed>> $rows Visible rows of this recurrence in this calendar
+     * @param string $calendarId UUID of the event category
+     * @return array<string,mixed>|null
+     */
+    private function findRecurrenceMasterRecord(int $recurrenceId, array $rows, string $calendarId): ?array
+    {
+        global $gDb;
+
+        $masterId = 0;
+        foreach ($rows as $row) {
+            if ((string)($row['dat_recurrence_status'] ?? '') === 'master') {
+                $masterId = (int)$row['dat_id'];
+                break;
+            }
+        }
+
+        if ($masterId === 0) {
+            $recurrence = (new EventRecurrenceRepository($gDb))->readById($recurrenceId);
+            if ($recurrence !== null) {
+                $masterId = (int)$recurrence->getValue('evr_dat_id_master');
+            }
+        }
+
+        if ($masterId > 0) {
+            foreach ($rows as $row) {
+                if ((int)$row['dat_id'] === $masterId) {
+                    return $this->normalizeMasterRecord($row);
+                }
+            }
+
+            $hiddenMaster = $this->readEventRecord($masterId);
+            if ($hiddenMaster === null || (string)($hiddenMaster['cat_uuid'] ?? '') !== $calendarId) {
+                return null;
+            }
+
+            return $this->normalizeMasterRecord($hiddenMaster);
+        }
+
+        // A series without a resolvable rule should not exist. Fall back to its first visible row
+        // so the occurrences stay available instead of silently disappearing.
+        return $this->normalizeMasterRecord($rows[0]);
+    }
+
+    /**
+     * Mark the selected row as the master for the export.
+     *
+     * Editing only the first occurrence of a series changes the status of the master row itself to
+     * "modified". Exporting that status would emit the row once as recurring master and a second
+     * time as a RECURRENCE-ID exception with the same UID and start. The stored row is untouched;
+     * only the copy handed to the export service is normalized.
+     *
+     * @param array<string,mixed> $record Event record of the master occurrence
+     * @return array<string,mixed>
+     */
+    private function normalizeMasterRecord(array $record): array
+    {
+        $record['dat_recurrence_status'] = 'master';
+
+        return $record;
+    }
+
+    /**
+     * Build the record set the core export service needs for one recurring series.
+     *
+     * Cancelled rows are missing from the repository result; the export service reads them itself
+     * to create the EXDATE list. Generated rows and modified overrides are passed along, the export
+     * service decides which of them become part of the resource.
+     *
+     * @param array<string,mixed> $masterRecord Master record of the recurrence
+     * @param array<int,array<string,mixed>> $rows Visible rows of the same recurrence
+     * @return array<int,array<string,mixed>>
+     */
+    private function collectRecurrenceRecords(array $masterRecord, array $rows): array
+    {
+        $records = array($masterRecord);
+
+        foreach ($rows as $row) {
+            if ((int)$row['dat_id'] !== (int)$masterRecord['dat_id']) {
+                $records[] = $row;
+            }
+        }
+
+        return $records;
+    }
+
+    /**
+     * Read an event row through the core entity, including rows the event repository hides.
+     *
+     * This is needed for a recurrence whose master is cancelled: the remaining generated
+     * occurrences are visible, so the series must still be exported with its RRULE and the
+     * cancelled first occurrence as EXDATE.
+     *
+     * @param int $eventId Technical id of the event
+     * @return array<string,mixed>|null
+     */
+    private function readEventRecord(int $eventId): ?array
+    {
+        global $gDb;
+
+        $event = new EventRecord($gDb);
+        if (!$event->readDataById($eventId)) {
+            return null;
+        }
+
+        return $event->getDatabaseRow();
+    }
+
+    /**
+     * The DAV object uri of an event resource.
+     * @param array<string,mixed> $eventRecord The event row that owns the resource
+     * @return string
+     */
+    private function getObjectUri(array $eventRecord): string
+    {
+        return (string)$eventRecord['dat_uuid'] . '.ics';
+    }
+
+    /**
+     * The modification timestamp of a calendar resource.
+     *
+     * A recurring resource contains the master and all of its exceptions, so the newest change of
+     * any of those rows is the modification time of the resource.
+     *
+     * @param array<int,array<string,mixed>> $eventRecords Records of the resource
+     * @return int
+     */
+    private function getLastModifiedTimestamp(array $eventRecords): int
+    {
+        $lastModified = 0;
+
+        foreach ($eventRecords as $eventRecord) {
+            $timestamp = strtotime((string)(($eventRecord['dat_timestamp_change'] ?? '') ?: ($eventRecord['dat_timestamp_create'] ?? '')));
+            if ($timestamp !== false && $timestamp > $lastModified) {
+                $lastModified = $timestamp;
+            }
+        }
+
+        return $lastModified;
+    }
+
+    /**
      * The events of one event category, restricted to the events the requesting user may see.
-     * @param string $calendarId
+     *
+     * The repository is queried without a practical date limit: a series materialized with a
+     * large count can have occurrences beyond the default ten-year listing horizon, and all of
+     * them belong to the one recurring resource.
+     *
+     * @param string $calendarId UUID of the event category
      * @return EventRepository
      */
     private function findEvents(string $calendarId): EventRepository
@@ -279,7 +499,7 @@ class CalendarBackend extends AbstractBackend
         $repository = new EventRepository($gDb);
         $repository->setCategoryUuid($calendarId);
         $repository->setMode('all');
-        $repository->setDateRange();
+        $repository->setDateRange('1970-01-01', DATE_MAX);
 
         return $repository;
     }

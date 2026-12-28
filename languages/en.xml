@@ -3,7 +3,7 @@
   <string name="PLG_DAV_HEADLINE">CardDAV/CalDAV</string>
   <string name="PLG_DAV_DESCRIPTION">This plugin provides the members and events of the organization as read-only CardDAV address books and CalDAV calendars, so that CardDAV/CalDAV clients (iOS, macOS, Thunderbird) can subscribe to them.</string>
   <string name="PLG_DAV_PREFERENCES_ENABLED">CardDAV/CalDAV server</string>
-  <string name="PLG_DAV_PREFERENCES_ENABLED_DESC">Allows users to subscribe to the roles of the organization as address books and to the event categories as calendars with a CardDAV/CalDAV client. The server answers at plugins/dav/modules/dav.php and hands out the data of the requesting user only.</string>
+  <string name="PLG_DAV_PREFERENCES_ENABLED_DESC">Allows users to subscribe to the roles of the organization as address books and to the event categories as calendars with a CardDAV/CalDAV client. The server answers at plugins/dav/modules/dav.php and hands out the data of the requesting user only. Service discovery for the clients and the debug view are described in the README of the plugin.</string>
   <string name="PLG_DAV_PREFERENCES_COMBINED_ADDRESSBOOK">Offer a combined address book</string>
   <string name="PLG_DAV_PREFERENCES_COMBINED_ADDRESSBOOK_DESC">Offers a combined address book in addition to the address books of the individual roles, containing the members of the same roles in one book. Apple Contacts synchronizes only one address book per CardDAV account; through the combined address book the members are reachable there as well. Every user sees only the members whose profiles they may view.</string>
   <string name="PLG_DAV_PREFERENCES_ADDRESSBOOK_ROLES">Roles of the address books (empty selection: all)</string>

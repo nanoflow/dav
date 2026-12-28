@@ -12,7 +12,9 @@ DAV model, not a DAV-native data store:
   address book per account,
 - calendars are the event categories visible to the requesting user, and their
   events are handed out as iCalendar data - recurring events included, generated
-  by the same export service as the iCal download of the web interface.
+  by the same export service as the iCal download of the web interface. Each
+  series is one calendar resource with its recurrence rule, exceptions and
+  cancelled dates, as CalDAV clients expect.
 
 Every request answers with the data of the requesting user only: the basic
 authentication runs against the Admidio login, and the address books, calendars,
@@ -94,9 +96,11 @@ them, including the hosting-panel caveat:
 
 ### Debugging
 
-For a look at the raw DAV tree, enable the browser plugin of sabre/dav: comment in
-the `DAV\Browser\Plugin` line in `modules/dav.php` and open the endpoint URL in a
-web browser.
+For a look at the raw DAV tree, set `$gDebug = 1` in `adm_my_files/config.php`
+and open the endpoint URL in a browser: sabre/dav then renders the tree as
+HTML. GET requests on collections are answered with HTML instead of an error
+while it is on (downloads of individual cards and events are unaffected), so
+switch it off again after debugging.
 
 Further information in the [sabre/dav documentation](https://sabre.io/dav/).
 
