@@ -10,6 +10,7 @@ use Admidio\Events\Service\EventICalExportService;
 use Admidio\Infrastructure\Language;
 
 use Sabre\CalDAV\Backend\AbstractBackend;
+use Sabre\CalDAV\Backend\SyncSupport;
 use Sabre\CalDAV\Plugin;
 use Sabre\CalDAV\Xml\Property\SupportedCalendarComponentSet;
 use Sabre\DAV\Exception\NotImplemented;
@@ -28,17 +29,48 @@ use Sabre\DAV\Exception\NotImplemented;
  * that complete row set into one resource with the recurring master VEVENT (RRULE),
  * RECURRENCE-ID overrides and EXDATE cancellations.
  */
-class CalendarBackend extends AbstractBackend
+class CalendarBackend extends AbstractBackend implements SyncSupport
 {
     use BackendFunctions;
+
+    /**
+     * Version of the ETag input structure. It is part of the hash so a change to the export
+     * representation can invalidate all stored calendar ETags even when the source rows did not
+     * change.
+     */
+    private const ETAG_FORMAT_VERSION = 2;
 
     /**
      * Calendar objects of the current DAV request, keyed by calendar id and object uri. Sabre asks
      * for the listing first and then for each object, so the grouped recurrence rows are cached
      * for the request instead of being rebuilt for every single object.
-     * @var array<string, array<string, array{eventRow: array<string,mixed>, eventRecords: array<int,array<string,mixed>>}>>
+     * @var array<string, array<string, array{eventRow: array<string,mixed>, eventRecords: array<int,array<string,mixed>>, etag: string}>>
      */
     private array $calendarObjects = array();
+
+    /**
+     * Rendered iCalendar data of calendar objects requested in this request.
+     * @var array<string, array<string, array{calendardata: string, size: int}>>
+     */
+    private array $renderedCalendarObjects = array();
+
+    /**
+     * Recurrence rules read while calculating the calendar ETags of this request, keyed by rule id.
+     * @var array<int, array<string,mixed>|null>
+     */
+    private array $recurrenceRows = array();
+
+    /**
+     * Cancelled occurrences read while calculating the calendar ETags of this request, keyed by rule id.
+     * @var array<int, array<int,array{original_begin:string,all_day:bool}>>
+     */
+    private array $cancelledRecurrenceRows = array();
+
+    /**
+     * Sync resource maps of calendars in this request, keyed by calendar id.
+     * @var array<string, array<string,string>>
+     */
+    private array $syncResources = array();
 
     /**
      * Returns a list of calendars for a principal.
@@ -184,6 +216,7 @@ class CalendarBackend extends AbstractBackend
                 'id' => $object['eventRow']['dat_id'],
                 'uri' => $objectUri,
                 'lastmodified' => $this->getLastModifiedTimestamp($object['eventRecords']),
+                'etag' => $object['etag'],
                 'component' => 'vevent',
             );
         }
@@ -212,7 +245,8 @@ class CalendarBackend extends AbstractBackend
     {
         global $gDb, $gTimezone;
 
-        $calendarObjects = $this->getCalendarObjectData((string)$calendarId);
+        $calendarId = (string)$calendarId;
+        $calendarObjects = $this->getCalendarObjectData($calendarId);
         if (!isset($calendarObjects[$objectUri])) {
             // The uri no longer identifies a known object. Generated occurrences of a recurring
             // event are not separate resources any more; their data belongs to the master object.
@@ -220,13 +254,22 @@ class CalendarBackend extends AbstractBackend
         }
 
         $object = $calendarObjects[$objectUri];
-        $calendarData = (string) (new EventICalExportService($gDb, $gTimezone))->createCalendar($object['eventRecords']);
+        if (!isset($this->renderedCalendarObjects[$calendarId][$objectUri])) {
+            $calendarData = (string)(new EventICalExportService($gDb, $gTimezone))->createCalendar($object['eventRecords']);
+            $this->renderedCalendarObjects[$calendarId][$objectUri] = array(
+                'calendardata' => $calendarData,
+                'size' => strlen($calendarData),
+            );
+        }
+        $rendered = $this->renderedCalendarObjects[$calendarId][$objectUri];
 
         return [
             'id' => $object['eventRow']['dat_id'],
             'uri' => $objectUri,
             'lastmodified' => $this->getLastModifiedTimestamp($object['eventRecords']),
-            'calendardata' => $calendarData,
+            'calendardata' => $rendered['calendardata'],
+            'etag' => $object['etag'],
+            'size' => $rendered['size'],
             'component' => 'vevent',
         ];
     }
@@ -293,6 +336,104 @@ class CalendarBackend extends AbstractBackend
     }
 
     /**
+     * The current sync token of a calendar for the requesting user.
+     *
+     * The token is the hash of the current resource map (URI => ETag) and its snapshot is stored
+     * so a client can use the advertised token for a later incremental sync report. It is
+     * calculated lazily by the calendar node only when a client asks for the sync-token or getctag
+     * property, so a normal request for a calendar does not render all events of the collection.
+     *
+     * @param string $calendarId UUID of the event category
+     * @return string|null The current sync token, or null if the calendar is not visible
+     */
+    public function getSyncTokenForCalendar($calendarId): ?string
+    {
+        $calendarId = (string)$calendarId;
+        if (!$this->isCalendarVisible($calendarId)) {
+            return null;
+        }
+
+        return (new SyncState())->getToken(
+            SyncState::TYPE_CALENDAR,
+            $calendarId,
+            $this->getSyncResourcesForCalendar($calendarId)
+        );
+    }
+
+    /**
+     * Return the changes in a calendar since the supplied sync token.
+     *
+     * @param mixed $calendarId UUID of the event category
+     * @param string|null $syncToken Token supplied by the client, or null for the initial sync
+     * @param int $syncLevel Sync depth requested by the client
+     * @param int|null $limit Maximum number of changed resources requested by the client
+     * @return array|null Change set for sabre, or null if the token is invalid
+     */
+    public function getChangesForCalendar($calendarId, $syncToken, $syncLevel, $limit = null)
+    {
+        $calendarId = (string)$calendarId;
+        if (!$this->isCalendarVisible($calendarId)) {
+            return null;
+        }
+
+        return (new SyncState())->getChanges(
+            SyncState::TYPE_CALENDAR,
+            $calendarId,
+            $syncToken === null ? null : (string)$syncToken,
+            $this->getSyncResourcesForCalendar($calendarId),
+            $limit === null ? null : (int)$limit
+        );
+    }
+
+    /**
+     * The resource map (URI => ETag) of a calendar for the requesting user.
+     *
+     * @param string $calendarId UUID of the event category
+     * @return array<string,string> Map of object URI to ETag
+     */
+    private function getSyncResourcesForCalendar(string $calendarId): array
+    {
+        if (isset($this->syncResources[$calendarId])) {
+            return $this->syncResources[$calendarId];
+        }
+
+        $resources = array();
+        foreach ($this->getCalendarObjectData($calendarId) as $objectUri => $object) {
+            $resources[$objectUri] = $object['etag'];
+        }
+
+        $this->syncResources[$calendarId] = $resources;
+
+        return $resources;
+    }
+
+    /**
+     * Whether the event category is visible to the current DAV user.
+     *
+     * @param string $calendarId UUID of the event category
+     * @return bool True if the category exists and is among the user's visible event categories
+     */
+    private function isCalendarVisible(string $calendarId): bool
+    {
+        global $gDb, $gCurrentUser;
+
+        if (!is_object($gCurrentUser)) {
+            return false;
+        }
+
+        $category = new Category($gDb);
+        if (!$category->readDataByUuid($calendarId)) {
+            return false;
+        }
+
+        return in_array(
+            (int)$category->getValue('cat_id', 'database'),
+            $gCurrentUser->getAllVisibleCategories('EVT'),
+            true
+        );
+    }
+
+    /**
      * Build the calendar objects of one calendar, one object per iCalendar UID.
      *
      * Recurring events are materialized in adm_events as a master row plus generated, modified
@@ -302,9 +443,12 @@ class CalendarBackend extends AbstractBackend
      * cancellations.
      *
      * Standalone events become one object each, exactly like before recurring events existed.
+     * The records are sorted by their technical id so the export and its ETag stay stable when
+     * several rows share the same begin timestamp. Rendering the iCalendar data is deferred to
+     * getCalendarObject(), so listings and sync-token calculations do not render every event.
      *
      * @param string $calendarId UUID of the event category
-     * @return array<string, array{eventRow: array<string,mixed>, eventRecords: array<int,array<string,mixed>>}>
+     * @return array<string, array{eventRow: array<string,mixed>, eventRecords: array<int,array<string,mixed>>, etag: string}>
      */
     private function getCalendarObjectData(string $calendarId): array
     {
@@ -319,9 +463,11 @@ class CalendarBackend extends AbstractBackend
             $recurrenceId = (int)($eventRecord['dat_evr_id'] ?? 0);
 
             if ($recurrenceId === 0) {
+                $eventRecords = $this->sortEventRecords(array($eventRecord));
                 $objects[$this->getObjectUri($eventRecord)] = array(
                     'eventRow' => $eventRecord,
-                    'eventRecords' => array($eventRecord),
+                    'eventRecords' => $eventRecords,
+                    'etag' => $this->createCalendarObjectEtag($eventRecords),
                 );
                 continue;
             }
@@ -335,9 +481,11 @@ class CalendarBackend extends AbstractBackend
                 continue;
             }
 
+            $eventRecords = $this->sortEventRecords($this->collectRecurrenceRecords($masterRecord, $rows));
             $objects[$this->getObjectUri($masterRecord)] = array(
                 'eventRow' => $masterRecord,
-                'eventRecords' => $this->collectRecurrenceRecords($masterRecord, $rows),
+                'eventRecords' => $eventRecords,
+                'etag' => $this->createCalendarObjectEtag($eventRecords),
             );
         }
 
@@ -463,6 +611,157 @@ class CalendarBackend extends AbstractBackend
         }
 
         return $event->getDatabaseRow();
+    }
+
+    /**
+     * Sort event rows of one resource into a stable order for export and ETag calculation.
+     *
+     * @param array<int,array<string,mixed>> $eventRecords Event rows of the resource
+     * @return array<int,array<string,mixed>> Rows sorted by technical id and UUID
+     */
+    private function sortEventRecords(array $eventRecords): array
+    {
+        usort($eventRecords, static function (array $left, array $right): int {
+            $idOrder = ((int)($left['dat_id'] ?? 0)) <=> ((int)($right['dat_id'] ?? 0));
+
+            return $idOrder !== 0
+                ? $idOrder
+                : strcmp((string)($left['dat_uuid'] ?? ''), (string)($right['dat_uuid'] ?? ''));
+        });
+
+        return $eventRecords;
+    }
+
+    /**
+     * Calculate the strong ETag of a calendar object from its source rows.
+     *
+     * The exported iCalendar document is a deterministic function of the event rows, the
+     * recurrence rule, the cancelled occurrences that become EXDATE values and the configured
+     * timezone. Hashing those inputs avoids rendering the complete iCalendar data for every
+     * object during PROPFIND or a sync-token lookup, while still changing the ETag for every
+     * content change. The records are already sorted canonically by the caller.
+     *
+     * @param array<int,array<string,mixed>> $eventRecords Event rows that form the resource
+     * @return string Quoted ETag value
+     */
+    private function createCalendarObjectEtag(array $eventRecords): string
+    {
+        global $gTimezone;
+
+        $records = array();
+        foreach ($eventRecords as $eventRecord) {
+            $record = array();
+            foreach ($eventRecord as $column => $value) {
+                if (str_starts_with((string)$column, 'dat_')) {
+                    $record[$column] = $value;
+                }
+            }
+            $records[] = $record;
+        }
+
+        $payload = array(
+            'version' => self::ETAG_FORMAT_VERSION,
+            'timezone' => (string)($gTimezone ?? ''),
+            'records' => $records,
+            'recurrences' => $this->getRecurrenceDataForEtag($eventRecords),
+            'cancelled' => $this->getCancelledRecurrenceDataForEtag($eventRecords),
+        );
+
+        return '"' . hash('sha256', serialize($payload)) . '"';
+    }
+
+    /**
+     * Read the recurrence rules that influence the exported iCalendar data of a resource.
+     *
+     * @param array<int,array<string,mixed>> $eventRecords Event rows of one resource
+     * @return array<int,array<string,mixed>> Relevant recurrence fields keyed by recurrence id
+     */
+    private function getRecurrenceDataForEtag(array $eventRecords): array
+    {
+        global $gDb;
+
+        $recurrenceIds = array();
+        foreach ($eventRecords as $eventRecord) {
+            $recurrenceId = (int)($eventRecord['dat_evr_id'] ?? 0);
+            if ($recurrenceId > 0) {
+                $recurrenceIds[$recurrenceId] = $recurrenceId;
+            }
+        }
+        ksort($recurrenceIds);
+
+        $recurrences = array();
+        foreach ($recurrenceIds as $recurrenceId) {
+            if (!array_key_exists($recurrenceId, $this->recurrenceRows)) {
+                $recurrence = (new EventRecurrenceRepository($gDb))->readById($recurrenceId);
+                if ($recurrence === null) {
+                    $this->recurrenceRows[$recurrenceId] = null;
+                } else {
+                    $this->recurrenceRows[$recurrenceId] = array(
+                        'master' => (int)$recurrence->getValue('evr_dat_id_master', 'database'),
+                        'frequency' => (string)$recurrence->getValue('evr_frequency', 'database'),
+                        'interval' => (int)$recurrence->getValue('evr_interval', 'database'),
+                        'byday' => (string)$recurrence->getValue('evr_byday', 'database'),
+                        'bymonthday' => (string)$recurrence->getValue('evr_bymonthday', 'database'),
+                        'monthly_mode' => (string)$recurrence->getValue('evr_monthly_mode', 'database'),
+                        'end_type' => (string)$recurrence->getValue('evr_end_type', 'database'),
+                        'until' => (string)$recurrence->getValue('evr_until', 'database'),
+                        'count' => (string)$recurrence->getValue('evr_count', 'database'),
+                        'timezone' => (string)$recurrence->getValue('evr_timezone', 'database'),
+                    );
+                }
+            }
+            $recurrences[$recurrenceId] = $this->recurrenceRows[$recurrenceId];
+        }
+
+        return $recurrences;
+    }
+
+    /**
+     * Read the cancelled occurrences that the export service turns into EXDATE values.
+     *
+     * The event repository excludes cancelled rows, so they are read by recurrence id for the
+     * visible series, with the same fields and filter as EventICalExportService. Including them
+     * in the ETag input ensures EXDATE changes invalidate the resource even when the visible rows
+     * did not change.
+     *
+     * @param array<int,array<string,mixed>> $eventRecords Event rows of one resource
+     * @return array<int,array<int,array{original_begin:string,all_day:bool}>> Cancelled rows keyed by recurrence id
+     */
+    private function getCancelledRecurrenceDataForEtag(array $eventRecords): array
+    {
+        global $gDb;
+
+        $recurrenceIds = array();
+        foreach ($eventRecords as $eventRecord) {
+            $recurrenceId = (int)($eventRecord['dat_evr_id'] ?? 0);
+            if ($recurrenceId > 0) {
+                $recurrenceIds[$recurrenceId] = $recurrenceId;
+            }
+        }
+        ksort($recurrenceIds);
+
+        $cancelled = array();
+        foreach ($recurrenceIds as $recurrenceId) {
+            if (!array_key_exists($recurrenceId, $this->cancelledRecurrenceRows)) {
+                $this->cancelledRecurrenceRows[$recurrenceId] = array();
+                $sql = 'SELECT dat_recurrence_original_begin, dat_all_day
+                          FROM ' . TBL_EVENTS . '
+                         WHERE dat_evr_id = ?
+                           AND dat_recurrence_status = ?
+                           AND dat_recurrence_original_begin IS NOT NULL
+                      ORDER BY dat_id';
+                $statement = $gDb->queryPrepared($sql, array($recurrenceId, 'cancelled'));
+                while ($row = $statement->fetch()) {
+                    $this->cancelledRecurrenceRows[$recurrenceId][] = array(
+                        'original_begin' => (string)$row['dat_recurrence_original_begin'],
+                        'all_day' => (bool)$row['dat_all_day'],
+                    );
+                }
+            }
+            $cancelled[$recurrenceId] = $this->cancelledRecurrenceRows[$recurrenceId];
+        }
+
+        return $cancelled;
     }
 
     /**

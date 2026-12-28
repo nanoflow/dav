@@ -21,6 +21,14 @@ authentication runs against the Admidio login, and the address books, calendars,
 cards and events are filtered by the rights of that user. The server is read-only:
 clients cannot create or modify anything.
 
+Resources carry content-based ETags. The collections also implement RFC 6578
+WebDAV collection sync: they expose a `sync-token` / `getctag` property and answer
+`sync-collection` reports with added, modified and deleted resources, including
+limits and invalid/expired tokens. A sync token identifies the resource snapshot
+of the requesting user; the plugin keeps those snapshots in its own database
+table (`plugin_dav_sync`) for up to 30 days. Installing the plugin creates the
+table; updating an existing installation runs the plugin update script.
+
 ## Requirements
 
 - Admidio 6

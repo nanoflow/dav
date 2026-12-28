@@ -55,4 +55,4 @@ Discuss with the maintainer before implementing:
 
 - [x] A combined "all members" addressbook for clients that only show one
   book (macOS Contacts).
-- [ ] RFC 6578 sync-token support.
+- [x] RFC 6578 sync-token support.

@@ -22,8 +22,10 @@
  */
 
 use Admidio\Infrastructure\Plugins\PluginRegistry;
+use AdmidioPlugin\Dav\AddressBookRoot;
 use AdmidioPlugin\Dav\AuthBackend;
 use AdmidioPlugin\Dav\CalendarBackend;
+use AdmidioPlugin\Dav\CalendarRoot;
 use AdmidioPlugin\Dav\CarddavBackend;
 use AdmidioPlugin\Dav\PrincipalBackend;
 
@@ -74,11 +76,12 @@ try {
     $carddavBackend = new CarddavBackend();
     $calendarBackend = new CalendarBackend();
 
-    // Setting up the directory tree
+    // Setting up the directory tree. The plugin's root nodes build calendar and address book
+    // nodes that calculate their RFC 6578 sync token lazily, when a client asks for it.
     $nodes = [
         new CalDAV\Principal\Collection($principalBackend),
-        new CalDAV\CalendarRoot($principalBackend, $calendarBackend),
-        new CardDAV\AddressBookRoot($principalBackend, $carddavBackend),
+        new CalendarRoot($principalBackend, $calendarBackend),
+        new AddressBookRoot($principalBackend, $carddavBackend),
     ];
 
     // The object tree needs in turn to be passed to the server class. Everything is served by
@@ -97,6 +100,9 @@ try {
 
     // CardDAV support
     $server->addPlugin(new CardDAV\Plugin());
+
+    // RFC 6578 WebDAV collection sync (sync-collection report and sync-token property)
+    $server->addPlugin(new DAV\Sync\Plugin());
 
     // The debug flag of adm_my_files/config.php switches on the html frontend of sabre/dav, which
     // renders the DAV tree as HTML. It answers GET requests on collections with HTML instead

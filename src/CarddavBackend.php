@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace AdmidioPlugin\Dav;
 
 use Sabre\CardDAV\Backend\AbstractBackend;
+use Sabre\CardDAV\Backend\SyncSupport;
 use Sabre\CardDAV;
 use Sabre\DAV\Exception\NotImplemented;
 use Sabre\DAV\PropPatch;
@@ -24,7 +25,7 @@ use Admidio\Users\Entity\User;
  * here are UUIDs, not the database ids of other backends. The one exception is the combined
  * address book of the same roles, whose fixed id is COMBINED_ADDRESSBOOK_URI.
  */
-class CarddavBackend extends AbstractBackend
+class CarddavBackend extends AbstractBackend implements SyncSupport
 {
     use BackendFunctions;
 
@@ -48,6 +49,12 @@ class CarddavBackend extends AbstractBackend
      * for the request: the card methods ask for them once per card.
      */
     protected array $addressBookRoleUuidsCache = array();
+
+    /**
+     * Sync resource maps of address books in this request, keyed by address book id.
+     * @var array<string, array<string,string>>
+     */
+    private array $syncResources = array();
 
     /**
      * The values of the settings this plugin declares in its manifest.
@@ -314,11 +321,14 @@ class CarddavBackend extends AbstractBackend
         }
 
         $lastModified = $user->getValue('usr_timestamp_change', 'database') ?: $user->getValue('usr_timestamp_create', 'database');
+        $cardData = $user->getVCard();
 
         return [
-            'carddata' => $user->getVCard(),
+            'carddata' => $cardData,
             'uri' => $user->getValue('usr_uuid', 'database') . '.vcf',
-            'lastmodified' => strtotime((string) $lastModified)
+            'lastmodified' => strtotime((string) $lastModified),
+            'etag' => '"' . hash('sha256', $cardData) . '"',
+            'size' => strlen($cardData)
         ];
     }
 
@@ -416,5 +426,105 @@ class CarddavBackend extends AbstractBackend
     public function deleteCard($addressBookId, $cardUri)
     {
         throw new NotImplemented('Deleting cards is not supported');
+    }
+
+    /**
+     * The current sync token of an address book for the requesting user.
+     *
+     * The token is the hash of the current resource map (URI => ETag) and its snapshot is stored
+     * so a client can use the advertised token for a later incremental sync report. It is
+     * calculated lazily by the address book node only when a client asks for the sync-token or
+     * getctag property.
+     *
+     * @param string $addressBookId UUID of the role, or COMBINED_ADDRESSBOOK_URI
+     * @return string|null The current sync token, or null if the book is not offered to the user
+     */
+    public function getSyncTokenForAddressBook($addressBookId): ?string
+    {
+        $addressBookId = (string)$addressBookId;
+        if (!$this->isAddressBookAvailable($addressBookId)) {
+            return null;
+        }
+
+        return (new SyncState())->getToken(
+            SyncState::TYPE_ADDRESSBOOK,
+            $addressBookId,
+            $this->getSyncResourcesForAddressBook($addressBookId)
+        );
+    }
+
+    /**
+     * Return the changes in an address book since the supplied sync token.
+     *
+     * @param mixed $addressBookId UUID of the role, or COMBINED_ADDRESSBOOK_URI
+     * @param string|null $syncToken Token supplied by the client, or null for the initial sync
+     * @param int $syncLevel Sync depth requested by the client
+     * @param int|null $limit Maximum number of changed resources requested by the client
+     * @return array|null Change set for sabre, or null if the token is invalid
+     */
+    public function getChangesForAddressBook($addressBookId, $syncToken, $syncLevel, $limit = null)
+    {
+        $addressBookId = (string)$addressBookId;
+        if (!$this->isAddressBookAvailable($addressBookId)) {
+            return null;
+        }
+
+        return (new SyncState())->getChanges(
+            SyncState::TYPE_ADDRESSBOOK,
+            $addressBookId,
+            $syncToken === null ? null : (string)$syncToken,
+            $this->getSyncResourcesForAddressBook($addressBookId),
+            $limit === null ? null : (int)$limit
+        );
+    }
+
+    /**
+     * The resource map (URI => ETag) of an address book for the requesting user.
+     *
+     * @param string $addressBookId UUID of the role, or COMBINED_ADDRESSBOOK_URI
+     * @return array<string,string> Map of card URI to ETag
+     */
+    private function getSyncResourcesForAddressBook(string $addressBookId): array
+    {
+        if (isset($this->syncResources[$addressBookId])) {
+            return $this->syncResources[$addressBookId];
+        }
+
+        $resources = array();
+        foreach ($this->getCards($addressBookId) as $card) {
+            if (is_array($card) && isset($card['uri'], $card['etag'])) {
+                $resources[(string)$card['uri']] = (string)$card['etag'];
+            }
+        }
+
+        $this->syncResources[$addressBookId] = $resources;
+
+        return $resources;
+    }
+
+    /**
+     * Whether the address book exists and is offered to the current DAV user.
+     *
+     * The same rules as in getCards() apply: the combined book is available when the user has at
+     * least one offered role, a role book only when its UUID is one of those roles.
+     *
+     * @param string $addressBookId UUID of the role, or COMBINED_ADDRESSBOOK_URI
+     * @return bool True if the collection is available to the requesting user
+     */
+    private function isAddressBookAvailable(string $addressBookId): bool
+    {
+        global $gCurrentUser;
+
+        if (!is_object($gCurrentUser)) {
+            return false;
+        }
+
+        $roleUuids = $this->getAddressBookRoleUuids($gCurrentUser);
+        if ($roleUuids === array()) {
+            return false;
+        }
+
+        return $addressBookId === self::COMBINED_ADDRESSBOOK_URI
+            || in_array($addressBookId, $roleUuids, true);
     }
 }

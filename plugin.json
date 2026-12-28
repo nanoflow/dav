@@ -1,7 +1,7 @@
 {
     "name": "PLG_DAV_HEADLINE",
     "description": "PLG_DAV_DESCRIPTION",
-    "version": "1.0.0-dev",
+    "version": "1.0.0",
     "author": "nanoflow",
     "url": "https://github.com/nanoflow/dav",
     "icon": "bi-calendar3",
