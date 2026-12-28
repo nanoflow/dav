@@ -11,6 +11,8 @@ namespace AdmidioPlugin\Dav\Tests\Integration;
 
 use AdmidioPlugin\Dav\AuthBackend;
 use AdmidioPlugin\Dav\Tests\Support\DavTestCase;
+use Sabre\HTTP\Request;
+use Sabre\HTTP\Response;
 
 require_once dirname(__DIR__) . '/Support/DavTestCase.php';
 
@@ -70,6 +72,12 @@ class AuthBackendTest extends DavTestCase
             $this->assertSame((int)$user['usr_id'], (int)$GLOBALS['gCurrentUserId']);
             $this->assertSame($user['usr_uuid'], $GLOBALS['gCurrentUserUUID']);
             $this->assertSame($user['usr_uuid'], $GLOBALS['gCurrentUser']->getValue('usr_uuid', 'database'));
+
+            $request = new Request('GET', '/dav/');
+            $request->setHeader('Authorization', 'Basic ' . base64_encode('DAVAUTHUSER:' . self::PASSWORD));
+            $result = (new AuthBackend())->check($request, new Response());
+            $this->assertTrue($result[0]);
+            $this->assertSame('principals/' . $user['usr_login_name'], $result[1]);
         });
     }
 

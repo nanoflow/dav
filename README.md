@@ -43,8 +43,14 @@ table; updating an existing installation runs the plugin update script.
 - Clone this repository into the `plugins` folder of your Admidio installation.
 - Run `composer install --no-dev` inside the cloned repository.
 - Open the plugin manager of Admidio and install and enable the plugin there.
-- Enable **CardDAV/CalDAV server** on the preferences page of the plugin
-  (setting `dav_plugin_enabled`).
+- Enable **CardDAV server** and/or **CalDAV server** on the preferences page of
+  the plugin (settings `dav_carddav_enabled` and `dav_caldav_enabled`). The
+  CardDAV and CalDAV sections also restrict the offered address books to selected
+  roles (`dav_addressbook_roles`) and the calendars to selected event
+  categories (`dav_calendar_categories`); an empty selection offers everything
+  the requesting user may view.
+- Optionally enable **HTML view in browser** (`dav_browser_enabled`) to inspect
+  the DAV tree in a browser; the preferences page links to the endpoint.
 
 ### Using the zip file
 
@@ -104,11 +110,13 @@ them, including the hosting-panel caveat:
 
 ### Debugging
 
-For a look at the raw DAV tree, set `$gDebug = 1` in `adm_my_files/config.php`
-and open the endpoint URL in a browser: sabre/dav then renders the tree as
-HTML. GET requests on collections are answered with HTML instead of an error
-while it is on (downloads of individual cards and events are unaffected), so
-switch it off again after debugging.
+For a look at the raw DAV tree, enable **HTML view in browser** on the
+preferences page of the plugin and open the endpoint URL in a browser: sabre/dav
+then renders the tree as HTML. GET requests on collections are answered with
+HTML instead of an error while it is on (downloads of individual cards and
+events are unaffected), so switch it off again after debugging. The HTML view
+is read-only and requires the same Admidio login via HTTP Basic authentication
+as the DAV clients.
 
 Further information in the [sabre/dav documentation](https://sabre.io/dav/).
 

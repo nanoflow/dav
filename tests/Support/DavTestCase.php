@@ -41,6 +41,8 @@ require_once dirname(__DIR__, 2) . '/src/AddressBookRoot.php';
 require_once dirname(__DIR__, 2) . '/src/CalendarNode.php';
 require_once dirname(__DIR__, 2) . '/src/CalendarHome.php';
 require_once dirname(__DIR__, 2) . '/src/CalendarRoot.php';
+require_once dirname(__DIR__, 2) . '/src/DavEndpoint.php';
+require_once dirname(__DIR__, 2) . '/src/Presenter/DavPreferencesPresenter.php';
 
 abstract class DavTestCase extends DatabaseTestCase
 {

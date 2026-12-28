@@ -22,25 +22,16 @@
  */
 
 use Admidio\Infrastructure\Plugins\PluginRegistry;
-use AdmidioPlugin\Dav\AddressBookRoot;
-use AdmidioPlugin\Dav\AuthBackend;
-use AdmidioPlugin\Dav\CalendarBackend;
-use AdmidioPlugin\Dav\CalendarRoot;
-use AdmidioPlugin\Dav\CarddavBackend;
-use AdmidioPlugin\Dav\PrincipalBackend;
-
-use Sabre\CalDAV;
-use Sabre\CardDAV;
-use Sabre\DAV;
-use Sabre\DAVACL;
+use AdmidioPlugin\Dav\DavEndpoint;
 
 try {
     require_once(__DIR__ . '/../../../system/common.php');
 
-    // The bootstrap refuses a script of a plugin that is not installed and enabled, and the
-    // administrator can also switch the DAV server off on the preference page of this plugin.
+    // The bootstrap refuses a script of a plugin that is not installed and enabled. The
+    // administrator can also switch CardDAV and CalDAV off independently on the preference page.
     $plugin = PluginRegistry::requireEnabled('dav');
-    if ($plugin->getSettingValues()['dav_plugin_enabled'] !== '1') {
+    $settings = $plugin->getSettingValues();
+    if (!DavEndpoint::isEnabled($settings)) {
         http_response_code(404);
         exit;
     }
@@ -70,45 +61,11 @@ try {
         }
     }
 
-    // Backends
-    $authBackend = new AuthBackend();
-    $principalBackend = new PrincipalBackend();
-    $carddavBackend = new CarddavBackend();
-    $calendarBackend = new CalendarBackend();
-
-    // Setting up the directory tree. The plugin's root nodes build calendar and address book
-    // nodes that calculate their RFC 6578 sync token lazily, when a client asks for it.
-    $nodes = [
-        new CalDAV\Principal\Collection($principalBackend),
-        new CalendarRoot($principalBackend, $calendarBackend),
-        new AddressBookRoot($principalBackend, $carddavBackend),
-    ];
-
-    // The object tree needs in turn to be passed to the server class. Everything is served by
-    // this one script, so its own URL is the base URI of the whole DAV namespace.
-    $server = new DAV\Server($nodes);
-    $server->setBaseUri($_SERVER['SCRIPT_NAME']);
-
-    // Plugins
-    $server->addPlugin(new DAV\Auth\Plugin($authBackend));
-
-    $aclPlugin = new DAVACL\Plugin();
-    $server->addPlugin($aclPlugin);
-
-    // CalDAV support
-    $server->addPlugin(new CalDAV\Plugin());
-
-    // CardDAV support
-    $server->addPlugin(new CardDAV\Plugin());
-
-    // RFC 6578 WebDAV collection sync (sync-collection report and sync-token property)
-    $server->addPlugin(new DAV\Sync\Plugin());
-
-    // The debug flag of adm_my_files/config.php switches on the html frontend of sabre/dav, which
-    // renders the DAV tree as HTML. It answers GET requests on collections with HTML instead
-    // of an error, so $gDebug is meant to be switched off again after debugging.
-    if ($gDebug) {
-        $server->addPlugin(new DAV\Browser\Plugin());
+    // Everything is served by this one script, so its own URL is the base URI of the whole DAV namespace.
+    $server = DavEndpoint::createServer($settings, (string)$_SERVER['SCRIPT_NAME']);
+    if ($server === null) {
+        http_response_code(404);
+        exit;
     }
 
     // And off we go!

@@ -17,15 +17,17 @@
         "section": "extensions"
     },
     "settings": {
-        "dav_plugin_enabled": {
-            "type": "enum",
-            "default": "1",
-            "values": {
-                "0": "SYS_DISABLED",
-                "1": "SYS_ENABLED"
-            },
-            "label": "PLG_DAV_PREFERENCES_ENABLED",
-            "description": "PLG_DAV_PREFERENCES_ENABLED_DESC"
+        "dav_carddav_enabled": {
+            "type": "boolean",
+            "default": true,
+            "label": "PLG_DAV_PREFERENCES_CARDDAV",
+            "description": "PLG_DAV_PREFERENCES_CARDDAV_DESC"
+        },
+        "dav_caldav_enabled": {
+            "type": "boolean",
+            "default": true,
+            "label": "PLG_DAV_PREFERENCES_CALDAV",
+            "description": "PLG_DAV_PREFERENCES_CALDAV_DESC"
         },
         "dav_addressbook_roles": {
             "type": "roles",
@@ -38,6 +40,18 @@
             "default": true,
             "label": "PLG_DAV_PREFERENCES_COMBINED_ADDRESSBOOK",
             "description": "PLG_DAV_PREFERENCES_COMBINED_ADDRESSBOOK_DESC"
+        },
+        "dav_calendar_categories": {
+            "type": "array",
+            "default": [],
+            "label": "PLG_DAV_PREFERENCES_CALENDAR_CATEGORIES",
+            "description": "PLG_DAV_PREFERENCES_CALENDAR_CATEGORIES_DESC"
+        },
+        "dav_browser_enabled": {
+            "type": "boolean",
+            "default": false,
+            "label": "PLG_DAV_PREFERENCES_BROWSER",
+            "description": "PLG_DAV_PREFERENCES_BROWSER_DESC"
         }
     }
 }

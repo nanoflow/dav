@@ -1,12 +1,27 @@
 <?xml version='1.0' encoding='UTF-8'?>
 <resources>
   <string name="PLG_DAV_HEADLINE">CardDAV/CalDAV</string>
-  <string name="PLG_DAV_DESCRIPTION">This plugin provides the members and events of the organization as read-only CardDAV address books and CalDAV calendars, so that CardDAV/CalDAV clients (iOS, macOS, Thunderbird) can subscribe to them.</string>
-  <string name="PLG_DAV_PREFERENCES_ENABLED">CardDAV/CalDAV server</string>
-  <string name="PLG_DAV_PREFERENCES_ENABLED_DESC">Allows users to subscribe to the roles of the organization as address books and to the event categories as calendars with a CardDAV/CalDAV client. The server answers at plugins/dav/modules/dav.php and hands out the data of the requesting user only. Service discovery for the clients and the debug view are described in the README of the plugin.</string>
+  <string name="PLG_DAV_DESCRIPTION">Provides members and events as read-only CardDAV address books and CalDAV calendars for clients such as iOS, macOS and Thunderbird.</string>
+  <string name="PLG_DAV_PREFERENCES_CARDDAV">CardDAV server</string>
+  <string name="PLG_DAV_PREFERENCES_CARDDAV_DESC">Offers the roles of the organization as address books to CardDAV clients. The endpoint is plugins/dav/modules/dav.php; users only receive data they may view.</string>
+  <string name="PLG_DAV_PREFERENCES_CALDAV">CalDAV server</string>
+  <string name="PLG_DAV_PREFERENCES_CALDAV_DESC">Offers the event categories of the organization as calendars to CalDAV clients. The endpoint is plugins/dav/modules/dav.php; users only receive data they may view.</string>
   <string name="PLG_DAV_PREFERENCES_COMBINED_ADDRESSBOOK">Offer a combined address book</string>
-  <string name="PLG_DAV_PREFERENCES_COMBINED_ADDRESSBOOK_DESC">Offers a combined address book in addition to the address books of the individual roles, containing the members of the same roles in one book. Apple Contacts synchronizes only one address book per CardDAV account; through the combined address book the members are reachable there as well. Every user sees only the members whose profiles they may view.</string>
-  <string name="PLG_DAV_PREFERENCES_ADDRESSBOOK_ROLES">Roles of the address books (empty selection: all)</string>
-  <string name="PLG_DAV_PREFERENCES_ADDRESSBOOK_ROLES_DESC">The roles that are offered as address books. Without a selection every role is offered whose profiles the requesting user may view; a selection restricts the address books and the combined address book to these roles.</string>
+  <string name="PLG_DAV_PREFERENCES_COMBINED_ADDRESSBOOK_DESC">Adds one combined address book with the members of all offered roles. Needed by Apple Contacts, which syncs only one address book per account.</string>
+  <string name="PLG_DAV_PREFERENCES_BROWSER">HTML view in browser</string>
+  <string name="PLG_DAV_PREFERENCES_BROWSER_DESC">Shows the DAV tree as HTML when the endpoint is opened in a browser. Read-only, with HTTP Basic authentication.</string>
+  <string name="PLG_DAV_OPEN_HTML_VIEW">Open HTML view</string>
+  <string name="PLG_DAV_PREFERENCES_ADDRESSBOOK_ROLES">Roles of the address books</string>
+  <string name="PLG_DAV_PREFERENCES_ADDRESSBOOK_ROLES_DESC">Roles offered as address books. When empty, all roles whose profiles the user may view are offered.</string>
+  <string name="PLG_DAV_PREFERENCES_ADDRESSBOOK_ROLES_PLACEHOLDER">All roles</string>
+  <string name="PLG_DAV_PREFERENCES_CALENDAR_CATEGORIES">Event categories of the calendars</string>
+  <string name="PLG_DAV_PREFERENCES_CALENDAR_CATEGORIES_DESC">Event categories offered as calendars. When empty, all categories the user may view are offered.</string>
+  <string name="PLG_DAV_PREFERENCES_CALENDAR_CATEGORIES_PLACEHOLDER">All event categories</string>
+  <string name="PLG_DAV_SECTION_CARDDAV">CardDAV</string>
+  <string name="PLG_DAV_SECTION_CALDAV">CalDAV</string>
+  <string name="PLG_DAV_SECTION_BROWSER">HTML view</string>
+  <string name="PLG_DAV_SECTION_DISCOVERY">Service discovery</string>
+  <string name="PLG_DAV_DISCOVERY_HINT">Many clients discover the endpoint through /.well-known/carddav and /.well-known/caldav. Redirect those paths to plugins/dav/modules/dav.php in your web server configuration; the README shows examples for Apache and nginx.</string>
+  <string name="PLG_DAV_DISCOVERY_README">Service discovery setup in the README</string>
   <string name="PLG_DAV_COMBINED_ADDRESSBOOK_DESC">All contacts of the offered roles in one address book.</string>
 </resources>

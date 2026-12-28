@@ -10,7 +10,6 @@ use Sabre\DAV\Exception\NotImplemented;
 use Sabre\DAV\PropPatch;
 
 use Admidio\Infrastructure\Language;
-use Admidio\Infrastructure\Plugins\PluginRegistry;
 use Admidio\Roles\Entity\ListConfiguration;
 use Admidio\Roles\Entity\Role;
 use Admidio\Roles\ValueObject\ListData;
@@ -55,16 +54,6 @@ class CarddavBackend extends AbstractBackend implements SyncSupport
      * @var array<string, array<string,string>>
      */
     private array $syncResources = array();
-
-    /**
-     * The values of the settings this plugin declares in its manifest.
-     * @return array<string,mixed>
-     */
-    protected function getSettingValues(): array
-    {
-        $plugin = PluginRegistry::get('dav');
-        return $plugin !== null ? $plugin->getSettingValues() : array();
-    }
 
     /**
      * The UUIDs of the roles that are address books for the requesting user: the roles the

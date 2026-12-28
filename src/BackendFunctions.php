@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace AdmidioPlugin\Dav;
 
+use Admidio\Infrastructure\Plugins\PluginRegistry;
 use Admidio\Roles\Entity\Role;
 use Admidio\Users\Entity\User;
 
@@ -11,6 +12,17 @@ use Admidio\Users\Entity\User;
  */
 trait BackendFunctions
 {
+    /**
+     * The values of the settings this plugin declares in its manifest.
+     *
+     * @return array<string,mixed> Setting values keyed by preference name
+     */
+    protected function getSettingValues(): array
+    {
+        $plugin = PluginRegistry::get('dav');
+        return $plugin !== null ? $plugin->getSettingValues() : array();
+    }
+
     /**
      * The database id of the user with the given login name, or 0 if there is no such user. The
      * comparison is deliberately not case sensitive, like the Admidio login.

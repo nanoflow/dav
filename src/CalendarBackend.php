@@ -73,6 +73,73 @@ class CalendarBackend extends AbstractBackend implements SyncSupport
     private array $syncResources = array();
 
     /**
+     * The event category ids selected on the preferences page, or null while not read yet.
+     * An empty array means every category the user may see is offered.
+     * @var array<int,int>|null
+     */
+    private ?array $configuredCalendarCategoryIds = null;
+
+    /**
+     * The event categories the administrator selected for CalDAV, empty for all categories.
+     *
+     * @return array<int,int> Positive category ids
+     */
+    private function getConfiguredCalendarCategoryIds(): array
+    {
+        if ($this->configuredCalendarCategoryIds !== null) {
+            return $this->configuredCalendarCategoryIds;
+        }
+
+        $configured = $this->getSettingValues()['dav_calendar_categories'] ?? array();
+        if (!is_array($configured)) {
+            $configured = explode(',', (string)$configured);
+        }
+
+        $ids = array();
+        foreach ($configured as $categoryId) {
+            if (is_scalar($categoryId) && ctype_digit(trim((string)$categoryId)) && (int)$categoryId > 0) {
+                $ids[(int)$categoryId] = (int)$categoryId;
+            }
+        }
+
+        $this->configuredCalendarCategoryIds = array_values($ids);
+        return $this->configuredCalendarCategoryIds;
+    }
+
+    /**
+     * Whether a category is part of the configured CalDAV category selection.
+     *
+     * @param int $categoryId Numeric category id
+     * @return bool True if the selection is empty or contains the category
+     */
+    private function isCategorySelected(int $categoryId): bool
+    {
+        $configured = $this->getConfiguredCalendarCategoryIds();
+        return $configured === array() || in_array($categoryId, $configured, true);
+    }
+
+    /**
+     * Whether a calendar category is part of the configured CalDAV category selection.
+     *
+     * @param string $calendarId UUID of the event category
+     * @return bool True if the category is selected or the selection is empty
+     */
+    private function isCalendarCategorySelected(string $calendarId): bool
+    {
+        if ($this->getConfiguredCalendarCategoryIds() === array()) {
+            return true;
+        }
+
+        global $gDb;
+        $category = new Category($gDb);
+        if (!$category->readDataByUuid($calendarId)) {
+            return false;
+        }
+
+        return $this->isCategorySelected((int)$category->getValue('cat_id', 'database'));
+    }
+
+    /**
      * Returns a list of calendars for a principal.
      *
      * Every project is an array with the following keys:
@@ -108,9 +175,13 @@ class CalendarBackend extends AbstractBackend implements SyncSupport
 
         $user->checkRolesRight();
         $visibleCalendarIds = $user->getAllVisibleCategories('EVT');
+        $configuredCategoryIds = $this->getConfiguredCalendarCategoryIds();
 
         $calendars = [];
         foreach ($visibleCalendarIds as $categoryNumericId) {
+            if ($configuredCategoryIds !== array() && !in_array((int)$categoryNumericId, $configuredCategoryIds, true)) {
+                continue;
+            }
             $calendar = new Category($gDb, $categoryNumericId);
             $calendarId = $calendar->getValue('cat_uuid', 'database');
             // The default categories keep their names as translation IDs in the database;
@@ -426,11 +497,10 @@ class CalendarBackend extends AbstractBackend implements SyncSupport
             return false;
         }
 
-        return in_array(
-            (int)$category->getValue('cat_id', 'database'),
-            $gCurrentUser->getAllVisibleCategories('EVT'),
-            true
-        );
+        $categoryId = (int)$category->getValue('cat_id', 'database');
+
+        return in_array($categoryId, $gCurrentUser->getAllVisibleCategories('EVT'), true)
+            && $this->isCategorySelected($categoryId);
     }
 
     /**
@@ -454,6 +524,11 @@ class CalendarBackend extends AbstractBackend implements SyncSupport
     {
         if (isset($this->calendarObjects[$calendarId])) {
             return $this->calendarObjects[$calendarId];
+        }
+
+        if (!$this->isCalendarCategorySelected($calendarId)) {
+            $this->calendarObjects[$calendarId] = array();
+            return array();
         }
 
         $objects = array();

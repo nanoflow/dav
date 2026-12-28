@@ -1,12 +1,27 @@
 <?xml version='1.0' encoding='UTF-8'?>
 <resources>
   <string name="PLG_DAV_HEADLINE">CardDAV/CalDAV</string>
-  <string name="PLG_DAV_DESCRIPTION">Dieses Plugin stellt die Mitglieder und Veranstaltungen der Organisation als schreibgeschützte CardDAV-Adressbücher und CalDAV-Kalender bereit, damit CardDAV/CalDAV-Clients (iOS, macOS, Thunderbird) sie abonnieren können.</string>
-  <string name="PLG_DAV_PREFERENCES_ENABLED">CardDAV/CalDAV-Server</string>
-  <string name="PLG_DAV_PREFERENCES_ENABLED_DESC">Erlaubt Nutzern, die Rollen der Organisation als Adressbücher und die Veranstaltungskategorien als Kalender mit einem CardDAV/CalDAV-Client zu abonnieren. Der Server antwortet unter plugins/dav/modules/dav.php und gibt ausschließlich die Daten des anfragenden Nutzers heraus. Die Service Discovery für die Clients und die Debug-Ansicht sind im README des Plugins beschrieben.</string>
+  <string name="PLG_DAV_DESCRIPTION">Stellt Mitglieder und Veranstaltungen als schreibgeschützte CardDAV-Adressbücher und CalDAV-Kalender für Clients wie iOS, macOS und Thunderbird bereit.</string>
+  <string name="PLG_DAV_PREFERENCES_CARDDAV">CardDAV-Server</string>
+  <string name="PLG_DAV_PREFERENCES_CARDDAV_DESC">Bietet die Rollen der Organisation als Adressbücher für CardDAV-Clients an. Endpunkt ist plugins/dav/modules/dav.php; Nutzer erhalten nur Daten, die sie sehen dürfen.</string>
+  <string name="PLG_DAV_PREFERENCES_CALDAV">CalDAV-Server</string>
+  <string name="PLG_DAV_PREFERENCES_CALDAV_DESC">Bietet die Veranstaltungskategorien der Organisation als Kalender für CalDAV-Clients an. Endpunkt ist plugins/dav/modules/dav.php; Nutzer erhalten nur Daten, die sie sehen dürfen.</string>
   <string name="PLG_DAV_PREFERENCES_COMBINED_ADDRESSBOOK">Kombiniertes Adressbuch anbieten</string>
-  <string name="PLG_DAV_PREFERENCES_COMBINED_ADDRESSBOOK_DESC">Bietet zusätzlich zu den Adressbüchern der einzelnen Rollen ein kombiniertes Adressbuch an, das die Mitglieder derselben Rollen in einem Adressbuch vereint. Apple Kontakte synchronisiert nur ein Adressbuch pro CardDAV-Konto, über das kombinierte Adressbuch sind die Mitglieder trotzdem erreichbar. Jeder Nutzer sieht darin nur Mitglieder, deren Profile er sehen darf.</string>
-  <string name="PLG_DAV_PREFERENCES_ADDRESSBOOK_ROLES">Rollen der Adressbücher (ohne Auswahl: alle)</string>
-  <string name="PLG_DAV_PREFERENCES_ADDRESSBOOK_ROLES_DESC">Die Rollen, die als Adressbücher angeboten werden. Ohne Auswahl werden alle Rollen angeboten, deren Profile der anfragende Nutzer sehen darf; die Auswahl begrenzt die Adressbücher und das kombinierte Adressbuch auf diese Rollen.</string>
+  <string name="PLG_DAV_PREFERENCES_COMBINED_ADDRESSBOOK_DESC">Fügt ein kombiniertes Adressbuch mit den Mitgliedern aller angebotenen Rollen hinzu. Nötig für Apple Kontakte, das nur ein Adressbuch pro Konto synchronisiert.</string>
+  <string name="PLG_DAV_PREFERENCES_BROWSER">HTML-Ansicht im Browser</string>
+  <string name="PLG_DAV_PREFERENCES_BROWSER_DESC">Zeigt den DAV-Baum als HTML-Seite, wenn der Endpunkt im Browser geöffnet wird. Schreibgeschützt und mit HTTP-Basic-Authentifizierung.</string>
+  <string name="PLG_DAV_OPEN_HTML_VIEW">HTML-Ansicht öffnen</string>
+  <string name="PLG_DAV_PREFERENCES_ADDRESSBOOK_ROLES">Rollen der Adressbücher</string>
+  <string name="PLG_DAV_PREFERENCES_ADDRESSBOOK_ROLES_DESC">Als Adressbücher angebotene Rollen. Wenn leer, werden alle Rollen angeboten, deren Profile der Nutzer sehen darf.</string>
+  <string name="PLG_DAV_PREFERENCES_ADDRESSBOOK_ROLES_PLACEHOLDER">Alle Rollen</string>
+  <string name="PLG_DAV_PREFERENCES_CALENDAR_CATEGORIES">Veranstaltungskategorien der Kalender</string>
+  <string name="PLG_DAV_PREFERENCES_CALENDAR_CATEGORIES_DESC">Als Kalender angebotene Veranstaltungskategorien. Wenn leer, werden alle Kategorien angeboten, die der Nutzer sehen darf.</string>
+  <string name="PLG_DAV_PREFERENCES_CALENDAR_CATEGORIES_PLACEHOLDER">Alle Veranstaltungskategorien</string>
+  <string name="PLG_DAV_SECTION_CARDDAV">CardDAV</string>
+  <string name="PLG_DAV_SECTION_CALDAV">CalDAV</string>
+  <string name="PLG_DAV_SECTION_BROWSER">HTML-Ansicht</string>
+  <string name="PLG_DAV_SECTION_DISCOVERY">Service Discovery</string>
+  <string name="PLG_DAV_DISCOVERY_HINT">Viele Clients finden den Endpunkt über /.well-known/carddav und /.well-known/caldav. Leite diese Pfade in der Webserver-Konfiguration auf plugins/dav/modules/dav.php um; im README stehen Beispiele für Apache und nginx.</string>
+  <string name="PLG_DAV_DISCOVERY_README">Service Discovery im README einrichten</string>
   <string name="PLG_DAV_COMBINED_ADDRESSBOOK_DESC">Alle Kontakte der angebotenen Rollen in einem Adressbuch.</string>
 </resources>

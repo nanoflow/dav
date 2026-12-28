@@ -54,12 +54,26 @@ class PluginManifestTest extends AdmidioTestCase
         $manifest = $this->readManifest();
 
         $this->assertSame(
-            array('dav_plugin_enabled', 'dav_addressbook_roles', 'dav_combined_addressbook_enabled'),
+            array(
+                'dav_carddav_enabled',
+                'dav_caldav_enabled',
+                'dav_addressbook_roles',
+                'dav_combined_addressbook_enabled',
+                'dav_calendar_categories',
+                'dav_browser_enabled'
+            ),
             array_keys($manifest['settings'])
         );
-        $this->assertSame('1', $manifest['settings']['dav_plugin_enabled']['default']);
+        $this->assertSame('boolean', $manifest['settings']['dav_carddav_enabled']['type']);
+        $this->assertTrue($manifest['settings']['dav_carddav_enabled']['default']);
+        $this->assertSame('boolean', $manifest['settings']['dav_caldav_enabled']['type']);
+        $this->assertTrue($manifest['settings']['dav_caldav_enabled']['default']);
         $this->assertSame(array(), $manifest['settings']['dav_addressbook_roles']['default']);
         $this->assertTrue($manifest['settings']['dav_combined_addressbook_enabled']['default']);
+        $this->assertSame('array', $manifest['settings']['dav_calendar_categories']['type']);
+        $this->assertSame(array(), $manifest['settings']['dav_calendar_categories']['default']);
+        $this->assertSame('boolean', $manifest['settings']['dav_browser_enabled']['type']);
+        $this->assertFalse($manifest['settings']['dav_browser_enabled']['default']);
     }
 
     /**

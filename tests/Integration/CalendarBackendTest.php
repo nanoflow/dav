@@ -17,6 +17,28 @@ use Sabre\DAV\Exception\NotImplemented;
 
 require_once dirname(__DIR__) . '/Support/DavTestCase.php';
 
+/**
+ * Calendar backend with a fixed set of plugin settings.
+ */
+final class ConfiguredCalendarBackend extends CalendarBackend
+{
+    /**
+     * @param array<string,mixed> $settings Values normally returned by the plugin registry
+     */
+    public function __construct(private readonly array $settings)
+    {
+    }
+
+    /**
+     * Return the configured plugin settings without reading the registry.
+     * @return array<string,mixed>
+     */
+    protected function getSettingValues(): array
+    {
+        return $this->settings;
+    }
+}
+
 class CalendarBackendTest extends DavTestCase
 {
     /**
@@ -156,6 +178,44 @@ class CalendarBackendTest extends DavTestCase
             $this->assertSame(array(), $backend->getCalendarsForUser($this->principalUri('davcal4viewer')));
             $this->assertSame(array(), $backend->getCalendarObjects($category['cat_uuid']));
             $this->assertNull($backend->getCalendarObject($category['cat_uuid'], $event->getValue('dat_uuid') . '.ics'));
+        });
+    }
+
+    /**
+     * Test that the category selection restricts the offered calendars and their objects.
+     *
+     * @testdox The calendar category selection restricts offered calendars and hides unselected ones
+     */
+    public function testCalendarCategorySelection(): void
+    {
+        $org = $this->createOrganization('davcal5');
+        $admin = $this->createUser($org, 'davcal5admin');
+        $viewer = $this->createUser($org, 'davcal5viewer');
+        $adminRole = $this->createRole($org, 'Event Administrators', array('rol_events' => 1));
+        $viewerRole = $this->createRole($org, 'Calendar viewers');
+        $this->getFixture()->assignUserToRole((int)$admin['usr_id'], (int)$adminRole['rol_id']);
+        $this->getFixture()->assignUserToRole((int)$viewer['usr_id'], (int)$viewerRole['rol_id']);
+        $selectedCategory = $this->createEventCategory($org, 'Selected calendar', array((int)$viewerRole['rol_id']));
+        $hiddenCategory = $this->createEventCategory($org, 'Unselected calendar', array((int)$viewerRole['rol_id']));
+        $selectedEvent = $this->createEvent($org, $admin, $selectedCategory, 'Selected meeting');
+        $hiddenEvent = $this->createEvent($org, $admin, $hiddenCategory, 'Unselected meeting');
+
+        $this->withCurrentUser($viewer['user'], (int)$org['org_id'], true, function () use ($selectedCategory, $hiddenCategory, $selectedEvent, $hiddenEvent, $viewer) {
+            $backend = new ConfiguredCalendarBackend(array(
+                'dav_calendar_categories' => array((int)$selectedCategory['cat_id'])
+            ));
+            $calendars = $backend->getCalendarsForUser($this->principalUri((string)$viewer['usr_login_name']));
+
+            $this->assertCount(1, $calendars);
+            $this->assertSame($selectedCategory['cat_uuid'], $calendars[0]['id']);
+            $this->assertSame(array(), $backend->getCalendarObjects($hiddenCategory['cat_uuid']));
+            $this->assertNull($backend->getCalendarObject($hiddenCategory['cat_uuid'], $hiddenEvent->getValue('dat_uuid') . '.ics'));
+            $this->assertNull($backend->getSyncTokenForCalendar($hiddenCategory['cat_uuid']));
+            $this->assertCount(1, $backend->getCalendarObjects($selectedCategory['cat_uuid']));
+            $this->assertIsArray($backend->getCalendarObject($selectedCategory['cat_uuid'], $selectedEvent->getValue('dat_uuid') . '.ics'));
+
+            $defaults = (new CalendarBackend())->getCalendarsForUser($this->principalUri((string)$viewer['usr_login_name']));
+            $this->assertCount(2, $defaults);
         });
     }
 
