@@ -24,6 +24,77 @@ trait BackendFunctions
     }
 
     /**
+     * The configured maximum staleness of the cached collection maps in minutes.
+     *
+     * The bounds come from the manifest setting, so the form and the server-side read agree on
+     * the range and values stored outside it are clamped defensively when read.
+     *
+     * @return int Maximum staleness in minutes, or 0 when the head cache is disabled
+     */
+    protected function getSyncMaxStalenessMinutes(): int
+    {
+        $values = $this->getSettingValues();
+        if (!array_key_exists('dav_sync_max_staleness_minutes', $values)) {
+            return 0;
+        }
+
+        $minutes = (int)$values['dav_sync_max_staleness_minutes'];
+        $plugin = PluginRegistry::get('dav');
+        $definition = $plugin?->settings['dav_sync_max_staleness_minutes'] ?? null;
+        if (is_array($definition)) {
+            $min = $definition['min'] ?? null;
+            $max = $definition['max'] ?? null;
+            if (is_numeric($min) && $minutes < (int)$min) {
+                $minutes = (int)$min;
+            }
+            if (is_numeric($max) && $minutes > (int)$max) {
+                $minutes = (int)$max;
+            }
+        }
+
+        return max(0, $minutes);
+    }
+
+    /**
+     * Canonicalize a setting that holds a list of numeric ids for the sync cache fingerprint.
+     *
+     * The selection is treated as a set: the stored order and invalid or duplicate entries do not
+     * influence the resource map, so they must not cause a cache miss either.
+     *
+     * @param mixed $value Stored array or comma separated list of ids
+     * @return array<int,int> Sorted unique positive ids
+     */
+    protected function normalizeSyncSettingIds(mixed $value): array
+    {
+        $entries = is_array($value) ? $value : explode(',', (string)$value);
+        $ids = array();
+        foreach ($entries as $entry) {
+            if (is_scalar($entry) && ctype_digit(trim((string)$entry)) && (int)$entry > 0) {
+                $ids[(int)$entry] = (int)$entry;
+            }
+        }
+
+        $ids = array_values($ids);
+        sort($ids, SORT_NUMERIC);
+
+        return $ids;
+    }
+
+    /**
+     * Build the settings fingerprint that identifies a cached head row.
+     *
+     * @param array<string,mixed> $settings Values that influence the collection resource map
+     * @return string 64 character SHA-256 hash
+     */
+    protected function createSyncSettingsHash(array $settings): string
+    {
+        $settings['cache_format_version'] = SyncState::CACHE_FORMAT_VERSION;
+        ksort($settings);
+
+        return hash('sha256', (string)json_encode($settings, JSON_THROW_ON_ERROR));
+    }
+
+    /**
      * The database id of the user with the given login name, or 0 if there is no such user. The
      * comparison is deliberately not case sensitive, like the Admidio login.
      * @param string $username

@@ -141,6 +141,20 @@ final class DavPreferencesPresenter
 
         self::addCheckbox($form, $settings, $values, 'dav_browser_enabled');
 
+        $syncStalenessDefinition = $settings['dav_sync_max_staleness_minutes'];
+        $form->addInput(
+            'dav_sync_max_staleness_minutes',
+            Language::translateIfTranslationStrId((string)$syncStalenessDefinition['label']),
+            (string)($values['dav_sync_max_staleness_minutes'] ?? $syncStalenessDefinition['default']),
+            array(
+                'type' => 'number',
+                'minNumber' => $syncStalenessDefinition['min'],
+                'maxNumber' => $syncStalenessDefinition['max'],
+                'step' => $syncStalenessDefinition['step'],
+                'helpTextId' => $syncStalenessDefinition['description']
+            )
+        );
+
         $form->addSubmitButton(
             'adm_button_save_dav',
             $gL10n->get('SYS_SAVE'),

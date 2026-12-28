@@ -30,6 +30,11 @@
     </div>
 
     <div class="mb-4">
+        <h3 class="h5 mb-3 pb-2 border-bottom">{$l10n->get('PLG_DAV_SECTION_SYNC')}</h3>
+        {include 'sys-template-parts/form.input.tpl' data=$elements['dav_sync_max_staleness_minutes']}
+    </div>
+
+    <div class="mb-4">
         <h3 class="h5 mb-3 pb-2 border-bottom">{$l10n->get('PLG_DAV_SECTION_DISCOVERY')}</h3>
         <div class="row mb-3">
             <div class="col-sm-9 offset-sm-3">

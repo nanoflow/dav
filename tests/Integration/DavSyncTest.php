@@ -47,8 +47,8 @@ class DavSyncTest extends DavTestCase
         parent::setUpBeforeClass();
 
         global $gDb;
-        $table = TABLE_PREFIX . '_plugin_dav_sync';
-        $gDb->queryPrepared('DROP TABLE IF EXISTS ' . $table, array(), false);
+        $gDb->queryPrepared('DROP TABLE IF EXISTS ' . TABLE_PREFIX . '_plugin_dav_sync_cache', array(), false);
+        $gDb->queryPrepared('DROP TABLE IF EXISTS ' . TABLE_PREFIX . '_plugin_dav_sync', array(), false);
         $script = dirname(__DIR__, 2) . '/db_scripts/install.sql';
         foreach (Database::getSqlStatementsFromSqlFile($script) as $statement) {
             $gDb->queryPrepared($statement);
@@ -797,6 +797,268 @@ class DavSyncTest extends DavTestCase
     }
 
     /**
+     * Test that the sync head cache hides changes within the configured staleness and expires.
+     *
+     * @testdox The calendar sync head cache is used until it is stale or the settings change
+     */
+    public function testCalendarSyncHeadCacheHonoursMaxStaleness(): void
+    {
+        $context = $this->createCalendarContext('davsync11');
+        $org = $context['org'];
+        $category = $context['category'];
+        $admin = $context['admin'];
+        $viewer = $context['viewer'];
+        $this->settingsOf((int)$org['org_id'])->set('dav_sync_max_staleness_minutes', '15');
+        $table = TABLE_PREFIX . '_plugin_dav_sync_cache';
+
+        $firstEvent = $this->createEvent($org, $admin, $category, 'First meeting');
+
+        $this->withCurrentUser($viewer['user'], (int)$org['org_id'], true, function () use ($org, $category, $admin, $viewer, $firstEvent, $table) {
+            $token1 = (new CalendarBackend())->getSyncTokenForCalendar($category['cat_uuid']);
+            $this->assertNotEmpty($token1);
+            $computedAt = $this->getDatabase()->queryPrepared(
+                'SELECT cache_computed_at FROM ' . $table . '
+                  WHERE cache_collection_type = ? AND cache_collection_id = ?',
+                array(SyncState::TYPE_CALENDAR, $category['cat_uuid'])
+            )->fetchColumn();
+            $settingsHash = $this->getDatabase()->queryPrepared(
+                'SELECT cache_settings_hash FROM ' . $table . '
+                  WHERE cache_collection_type = ? AND cache_collection_id = ?',
+                array(SyncState::TYPE_CALENDAR, $category['cat_uuid'])
+            )->fetchColumn();
+            $this->assertIsString($computedAt);
+            $this->assertIsString($settingsHash);
+
+            $secondEvent = $this->createEvent($org, $admin, $category, 'Second meeting');
+            $secondUri = $secondEvent->getValue('dat_uuid') . '.ics';
+
+            $backend = new CalendarBackend();
+            $this->assertSame($token1, $backend->getSyncTokenForCalendar($category['cat_uuid']));
+            $unchanged = $backend->getChangesForCalendar($category['cat_uuid'], $token1, 1);
+            $this->assertIsArray($unchanged);
+            $this->assertSame(array(), $unchanged['added']);
+            $this->assertSame($computedAt, $this->getDatabase()->queryPrepared(
+                'SELECT cache_computed_at FROM ' . $table . '
+                  WHERE cache_collection_type = ? AND cache_collection_id = ?',
+                array(SyncState::TYPE_CALENDAR, $category['cat_uuid'])
+            )->fetchColumn());
+
+            // A row beyond the retention period must be removed by the next cache refresh, even
+            // when that refresh updates an existing row rather than inserting a new one.
+            $staleComputedAt = (new \DateTimeImmutable((string)DATETIME_NOW))
+                ->sub(new \DateInterval('P31D'))
+                ->format('Y-m-d H:i:s');
+            $this->getDatabase()->queryPrepared(
+                'INSERT INTO ' . $table . '
+                        (cache_org_id, cache_usr_id, cache_collection_type, cache_collection_id,
+                         cache_token, cache_resources, cache_settings_hash, cache_computed_at)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+                array(
+                    (int)$org['org_id'],
+                    (int)$viewer['usr_id'],
+                    SyncState::TYPE_CALENDAR,
+                    'stale-collection',
+                    str_repeat('a', 64),
+                    '{}',
+                    str_repeat('b', 64),
+                    $staleComputedAt
+                )
+            );
+
+            $expired = (new \DateTimeImmutable((string)DATETIME_NOW))
+                ->sub(new \DateInterval('PT16M'))
+                ->format('Y-m-d H:i:s');
+            $this->getDatabase()->queryPrepared(
+                'UPDATE ' . $table . ' SET cache_computed_at = ? WHERE cache_collection_id = ?',
+                array($expired, $category['cat_uuid'])
+            );
+
+            $expiredBackend = new CalendarBackend();
+            $token2 = $expiredBackend->getSyncTokenForCalendar($category['cat_uuid']);
+            $this->assertNotSame($token1, $token2);
+            $changes = $expiredBackend->getChangesForCalendar($category['cat_uuid'], $token1, 1);
+            $this->assertIsArray($changes);
+            $this->assertSame(array($secondUri), $changes['added']);
+            $this->assertSame(0, (int)$this->getDatabase()->queryPrepared(
+                'SELECT COUNT(*) FROM ' . $table . ' WHERE cache_collection_id = ?',
+                array('stale-collection')
+            )->fetchColumn());
+
+            $GLOBALS['gSettingsManager']->set('dav_calendar_categories', (string)$category['cat_id']);
+            $settingsBackend = new CalendarBackend();
+            $this->assertSame($token2, $settingsBackend->getSyncTokenForCalendar($category['cat_uuid']));
+            $newSettingsHash = $this->getDatabase()->queryPrepared(
+                'SELECT cache_settings_hash FROM ' . $table . '
+                  WHERE cache_collection_type = ? AND cache_collection_id = ?',
+                array(SyncState::TYPE_CALENDAR, $category['cat_uuid'])
+            )->fetchColumn();
+            $this->assertIsString($newSettingsHash);
+            $this->assertNotSame($settingsHash, $newSettingsHash);
+        });
+    }
+
+    /**
+     * Test that a staleness of zero bypasses the cache and changes are reported immediately.
+     *
+     * @testdox A staleness of zero disables the head cache for address books and calendars
+     */
+    public function testSyncHeadCacheWithZeroStalenessBypassesCache(): void
+    {
+        $context = $this->createCalendarContext('davsync12');
+        $org = $context['org'];
+        $category = $context['category'];
+        $admin = $context['admin'];
+        $viewer = $context['viewer'];
+        $member = $this->createUser($org, 'davsync12member');
+        $role = $this->createRole($org, 'Members', array(), Role::VIEW_LOGIN_USERS);
+        $this->getFixture()->assignUserToRole((int)$member['usr_id'], (int)$role['rol_id']);
+        $table = TABLE_PREFIX . '_plugin_dav_sync_cache';
+
+        $this->createEvent($org, $admin, $category, 'First meeting');
+
+        // A disabled cache must not read or write rows; a pre-existing row is left untouched while
+        // changes are still reported immediately.
+        $cachedToken = str_repeat('c', 64);
+        $this->getDatabase()->queryPrepared(
+            'INSERT INTO ' . $table . '
+                    (cache_org_id, cache_usr_id, cache_collection_type, cache_collection_id,
+                     cache_token, cache_resources, cache_settings_hash, cache_computed_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+            array(
+                (int)$org['org_id'],
+                (int)$viewer['usr_id'],
+                SyncState::TYPE_CALENDAR,
+                $category['cat_uuid'],
+                $cachedToken,
+                '{}',
+                str_repeat('d', 64),
+                (string)DATETIME_NOW
+            )
+        );
+
+        $this->withCurrentUser($viewer['user'], (int)$org['org_id'], true, function () use ($org, $category, $admin, $member, $role, $table, $cachedToken) {
+            $calendarToken1 = (new CalendarBackend())->getSyncTokenForCalendar($category['cat_uuid']);
+            $this->assertNotSame($cachedToken, $calendarToken1);
+            $this->createEvent($org, $admin, $category, 'Second meeting');
+            $calendarToken2 = (new CalendarBackend())->getSyncTokenForCalendar($category['cat_uuid']);
+            $this->assertNotSame($calendarToken1, $calendarToken2);
+
+            $cardToken1 = (new CarddavBackend())->getSyncTokenForAddressBook($role['rol_uuid']);
+            $this->withCurrentUser($member['user'], (int)$org['org_id'], true, function () use ($member): void {
+                $user = new User($this->getDatabase(), $GLOBALS['gProfileFields'], (int)$member['usr_id']);
+                $user->saveChangesWithoutRights();
+                $user->setValue('FIRST_NAME', 'Changed');
+                $user->save();
+            });
+            $cardToken2 = (new CarddavBackend())->getSyncTokenForAddressBook($role['rol_uuid']);
+            $this->assertNotSame($cardToken1, $cardToken2);
+
+            $cacheRows = (int)$this->getDatabase()->queryPrepared(
+                'SELECT COUNT(*) FROM ' . $table . '
+                  WHERE cache_collection_id IN (?, ?)',
+                array($category['cat_uuid'], $role['rol_uuid'])
+            )->fetchColumn();
+            $this->assertSame(1, $cacheRows);
+            $this->assertSame($cachedToken, $this->getDatabase()->queryPrepared(
+                'SELECT cache_token FROM ' . $table . ' WHERE cache_collection_id = ?',
+                array($category['cat_uuid'])
+            )->fetchColumn());
+        });
+    }
+
+    /**
+     * Test that the address book cache honours the shared staleness setting and expires.
+     *
+     * @testdox The address book sync head cache uses the shared staleness setting
+     */
+    public function testAddressBookSyncHeadCacheHonoursMaxStaleness(): void
+    {
+        $org = $this->createOrganization('davsync13');
+        $this->settingsOf((int)$org['org_id'])->set('dav_sync_max_staleness_minutes', '15');
+        $viewer = $this->createUser($org, 'davsync13viewer');
+        $member = $this->createUser($org, 'davsync13member');
+        $role = $this->createRole($org, 'Members', array(), Role::VIEW_LOGIN_USERS);
+        $this->getFixture()->assignUserToRole((int)$member['usr_id'], (int)$role['rol_id']);
+        $cardUri = $member['usr_uuid'] . '.vcf';
+        $table = TABLE_PREFIX . '_plugin_dav_sync_cache';
+
+        $this->withCurrentUser($viewer['user'], (int)$org['org_id'], true, function () use ($org, $member, $role, $cardUri, $table) {
+            $token1 = (new CarddavBackend())->getSyncTokenForAddressBook($role['rol_uuid']);
+            $this->assertNotEmpty($token1);
+
+            $this->withCurrentUser($member['user'], (int)$org['org_id'], true, function () use ($member): void {
+                $user = new User($this->getDatabase(), $GLOBALS['gProfileFields'], (int)$member['usr_id']);
+                $user->saveChangesWithoutRights();
+                $user->setValue('FIRST_NAME', 'Changed');
+                $user->save();
+            });
+
+            $cachedBackend = new CarddavBackend();
+            $this->assertSame($token1, $cachedBackend->getSyncTokenForAddressBook($role['rol_uuid']));
+            $unchanged = $cachedBackend->getChangesForAddressBook($role['rol_uuid'], $token1, 1);
+            $this->assertIsArray($unchanged);
+            $this->assertSame(array(), $unchanged['modified']);
+
+            $expired = (new \DateTimeImmutable((string)DATETIME_NOW))
+                ->sub(new \DateInterval('PT16M'))
+                ->format('Y-m-d H:i:s');
+            $this->getDatabase()->queryPrepared(
+                'UPDATE ' . $table . ' SET cache_computed_at = ? WHERE cache_collection_id = ?',
+                array($expired, $role['rol_uuid'])
+            );
+
+            $expiredBackend = new CarddavBackend();
+            $token2 = $expiredBackend->getSyncTokenForAddressBook($role['rol_uuid']);
+            $this->assertNotSame($token1, $token2);
+            $changes = $expiredBackend->getChangesForAddressBook($role['rol_uuid'], $token1, 1);
+            $this->assertIsArray($changes);
+            $this->assertSame(array($cardUri), $changes['modified']);
+        });
+    }
+
+    /**
+     * Test that reordering the same address book roles keeps the cache fingerprint stable.
+     *
+     * @testdox The address book sync head cache ignores the stored order of role ids
+     */
+    public function testAddressBookSyncHeadCacheIgnoresRoleOrder(): void
+    {
+        $org = $this->createOrganization('davsync14');
+        $orgId = (int)$org['org_id'];
+        $this->settingsOf($orgId)->set('dav_sync_max_staleness_minutes', '15');
+        $viewer = $this->createUser($org, 'davsync14viewer');
+        $firstRole = $this->createRole($org, 'First role', array(), Role::VIEW_LOGIN_USERS);
+        $secondRole = $this->createRole($org, 'Second role', array(), Role::VIEW_LOGIN_USERS);
+        $this->settingsOf($orgId)->set(
+            'dav_addressbook_roles',
+            $firstRole['rol_id'] . ',' . $secondRole['rol_id']
+        );
+        $table = TABLE_PREFIX . '_plugin_dav_sync_cache';
+        $freshComputedAt = (new \DateTimeImmutable((string)DATETIME_NOW))
+            ->sub(new \DateInterval('PT5M'))
+            ->format('Y-m-d H:i:s');
+
+        $this->withCurrentUser($viewer['user'], $orgId, true, function () use ($firstRole, $secondRole, $table, $freshComputedAt) {
+            $token = (new CarddavBackend())->getSyncTokenForAddressBook($firstRole['rol_uuid']);
+            $this->assertNotEmpty($token);
+            $this->getDatabase()->queryPrepared(
+                'UPDATE ' . $table . ' SET cache_computed_at = ? WHERE cache_collection_id = ?',
+                array($freshComputedAt, $firstRole['rol_uuid'])
+            );
+
+            $GLOBALS['gSettingsManager']->set(
+                'dav_addressbook_roles',
+                $secondRole['rol_id'] . ',' . $firstRole['rol_id']
+            );
+            $this->assertSame($token, (new CarddavBackend())->getSyncTokenForAddressBook($firstRole['rol_uuid']));
+            $this->assertSame($freshComputedAt, $this->getDatabase()->queryPrepared(
+                'SELECT cache_computed_at FROM ' . $table . ' WHERE cache_collection_id = ?',
+                array($firstRole['rol_uuid'])
+            )->fetchColumn());
+        });
+    }
+
+    /**
      * Test that the plugin schema scripts can be repeated on an already installed table.
      *
      * @testdox The sync table install and update scripts are idempotent
@@ -826,5 +1088,6 @@ class DavSyncTest extends DavTestCase
         }
 
         $this->assertTrue($this->getDatabase()->tableExists(TABLE_PREFIX . '_plugin_dav_sync'));
+        $this->assertTrue($this->getDatabase()->tableExists(TABLE_PREFIX . '_plugin_dav_sync_cache'));
     }
 }

@@ -427,7 +427,9 @@ class CalendarBackend extends AbstractBackend implements SyncSupport
         return (new SyncState())->getToken(
             SyncState::TYPE_CALENDAR,
             $calendarId,
-            $this->getSyncResourcesForCalendar($calendarId)
+            fn(): array => $this->getSyncResourcesForCalendar($calendarId),
+            $this->getSyncSettingsHash(),
+            $this->getSyncMaxStalenessMinutes()
         );
     }
 
@@ -451,9 +453,29 @@ class CalendarBackend extends AbstractBackend implements SyncSupport
             SyncState::TYPE_CALENDAR,
             $calendarId,
             $syncToken === null ? null : (string)$syncToken,
-            $this->getSyncResourcesForCalendar($calendarId),
+            fn(): array => $this->getSyncResourcesForCalendar($calendarId),
+            $this->getSyncSettingsHash(),
+            $this->getSyncMaxStalenessMinutes(),
             $limit === null ? null : (int)$limit
         );
+    }
+
+    /**
+     * Build the settings fingerprint of a CalDAV collection cache.
+     *
+     * @return string 64 character SHA-256 hash
+     */
+    private function getSyncSettingsHash(): string
+    {
+        global $gTimezone;
+
+        $settings = $this->getSettingValues();
+
+        return $this->createSyncSettingsHash(array(
+            'calendar_categories' => $this->normalizeSyncSettingIds($settings['dav_calendar_categories'] ?? array()),
+            'timezone' => (string)($gTimezone ?? ''),
+            'etag_format_version' => self::ETAG_FORMAT_VERSION
+        ));
     }
 
     /**

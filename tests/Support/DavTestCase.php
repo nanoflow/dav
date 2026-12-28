@@ -93,6 +93,9 @@ abstract class DavTestCase extends DatabaseTestCase
     /**
      * Create an organization with the default preferences the DAV backends read.
      *
+     * The sync cache is disabled by default so tests that change Admidio data see the new state
+     * in the next sync call. Cache tests enable it explicitly on the returned organization.
+     *
      * @param string $shortName Unique organization short name, at most ten characters
      * @return array<string,mixed>
      */
@@ -101,6 +104,7 @@ abstract class DavTestCase extends DatabaseTestCase
         $fixture = $this->getFixture();
         $org = $fixture->createAndSaveOrganization('DAV ' . $shortName, $shortName);
         $fixture->seedDefaultPreferences((int)$org['org_id']);
+        $this->settingsOf((int)$org['org_id'])->set('dav_sync_max_staleness_minutes', '0');
 
         return $org;
     }

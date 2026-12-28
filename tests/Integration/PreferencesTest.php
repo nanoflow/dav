@@ -42,7 +42,7 @@ class PreferencesTest extends DavTestCase
             'dav' => array(
                 'comId' => 1,
                 'uuid' => '00000000-0000-0000-0000-000000000001',
-                'version' => '1.0.0',
+                'version' => '1.0.0-beta.1',
                 'completed' => true
             )
         ));
@@ -111,6 +111,10 @@ class PreferencesTest extends DavTestCase
         $this->assertSame(1, $xpath->query('//select[@id="dav_addressbook_roles"]//option[@value="' . $role['rol_id'] . '"]')->length);
         $this->assertSame(1, $xpath->query('//select[@id="dav_calendar_categories"]/option[@value="' . $firstCategory['cat_id'] . '"]')->length);
         $this->assertSame(1, $xpath->query('//select[@id="dav_calendar_categories"]/option[@value="' . $secondCategory['cat_id'] . '"]')->length);
+        $this->assertSame(
+            1,
+            $xpath->query('//input[@id="dav_sync_max_staleness_minutes" and @type="number" and @min="0" and @max="1440" and @value="15"]')->length
+        );
         $this->assertStringContainsString('dav_browser_link', $html);
 
         (new PreferencesService())->save('dav', array(
@@ -120,7 +124,8 @@ class PreferencesTest extends DavTestCase
             'dav_addressbook_roles' => array((string)$role['rol_id']),
             'dav_combined_addressbook_enabled' => '0',
             'dav_calendar_categories' => array((string)$firstCategory['cat_id'], (string)$secondCategory['cat_id']),
-            'dav_browser_enabled' => '1'
+            'dav_browser_enabled' => '1',
+            'dav_sync_max_staleness_minutes' => '30'
         ));
 
         $plugin = PluginRegistry::get('dav');
@@ -130,6 +135,7 @@ class PreferencesTest extends DavTestCase
         $this->assertTrue($values['dav_caldav_enabled']);
         $this->assertFalse($values['dav_combined_addressbook_enabled']);
         $this->assertTrue($values['dav_browser_enabled']);
+        $this->assertSame(30, $values['dav_sync_max_staleness_minutes']);
         $this->assertSame(array((string)$role['rol_id']), array_map('strval', $values['dav_addressbook_roles']));
         $this->assertSame(
             array((string)$firstCategory['cat_id'], (string)$secondCategory['cat_id']),
@@ -139,6 +145,10 @@ class PreferencesTest extends DavTestCase
         list(, , $xpathAfterSave) = $this->renderForm();
         $this->assertSame(1, $xpathAfterSave->query('//input[@id="dav_browser_enabled" and @checked]')->length);
         $this->assertSame(0, $xpathAfterSave->query('//input[@id="dav_combined_addressbook_enabled" and @checked]')->length);
+        $this->assertSame(
+            1,
+            $xpathAfterSave->query('//input[@id="dav_sync_max_staleness_minutes" and @value="30"]')->length
+        );
     }
 
     /**

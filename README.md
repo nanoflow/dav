@@ -10,8 +10,8 @@ DAV model, not a DAV-native data store:
   vCards of their members. A combined address book with the members of the
   same roles is offered as well, for the clients that synchronize only one
   address book per account,
-- calendars are the event categories visible to the requesting user, and their
-  events are handed out as iCalendar data - recurring events included, generated
+- calendars are the calendars of the organization visible to the requesting user,
+  and their events are handed out as iCalendar data - recurring events included, generated
   by the same export service as the iCal download of the web interface. Each
   series is one calendar resource with its recurrence rule, exceptions and
   cancelled dates, as CalDAV clients expect.
@@ -26,8 +26,11 @@ WebDAV collection sync: they expose a `sync-token` / `getctag` property and answ
 `sync-collection` reports with added, modified and deleted resources, including
 limits and invalid/expired tokens. A sync token identifies the resource snapshot
 of the requesting user; the plugin keeps those snapshots in its own database
-table (`plugin_dav_sync`) for up to 30 days. Installing the plugin creates the
-table; updating an existing installation runs the plugin update script.
+table (`plugin_dav_sync`) for up to 30 days. The current resource map of a
+collection is cached in `plugin_dav_sync_cache` for the configured maximum
+staleness (`dav_sync_max_staleness_minutes`), so polling clients do not rebuild
+all resources on every request. Installing the plugin creates the tables;
+updating an existing installation runs the plugin update script.
 
 ## Requirements
 
@@ -46,11 +49,15 @@ table; updating an existing installation runs the plugin update script.
 - Enable **CardDAV server** and/or **CalDAV server** on the preferences page of
   the plugin (settings `dav_carddav_enabled` and `dav_caldav_enabled`). The
   CardDAV and CalDAV sections also restrict the offered address books to selected
-  roles (`dav_addressbook_roles`) and the calendars to selected event
-  categories (`dav_calendar_categories`); an empty selection offers everything
+  roles (`dav_addressbook_roles`) and the offered calendars to a selection
+  (`dav_calendar_categories`); an empty selection offers everything
   the requesting user may view.
 - Optionally enable **HTML view in browser** (`dav_browser_enabled`) to inspect
   the DAV tree in a browser; the preferences page links to the endpoint.
+- Configure **Maximum sync staleness** (`dav_sync_max_staleness_minutes`,
+  default 15 minutes) to bound how long CardDAV and CalDAV clients may see a
+  cached collection state before the plugin checks Admidio again. Set it to `0`
+  to disable the cache and recalculate on every request.
 
 ### Using the zip file
 
@@ -81,7 +88,7 @@ locations.
 The names of the address books and calendars follow the language rules of
 Admidio: there is no member-specific language, so every request is answered in
 the system language, negotiated with the `Accept-Language` header the client
-sends - a client set to English shows the names of the default categories in
+sends - a client set to English shows the names of the default calendars in
 English, a German one shows them in German.
 
 ## Service discovery (optional)

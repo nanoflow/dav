@@ -29,6 +29,13 @@ class CarddavBackend extends AbstractBackend implements SyncSupport
     use BackendFunctions;
 
     /**
+     * Version of the vCard ETag input structure. It is part of the sync cache fingerprint so a
+     * change to the card representation can invalidate all cached CardDAV maps even when the
+     * source rows did not change.
+     */
+    private const ETAG_FORMAT_VERSION = 1;
+
+    /**
      * The id and URI of the combined address book. The ids of the other address books are the
      * UUIDs of their roles, 36 characters long, so this name cannot collide with one of them.
      *
@@ -438,7 +445,9 @@ class CarddavBackend extends AbstractBackend implements SyncSupport
         return (new SyncState())->getToken(
             SyncState::TYPE_ADDRESSBOOK,
             $addressBookId,
-            $this->getSyncResourcesForAddressBook($addressBookId)
+            fn(): array => $this->getSyncResourcesForAddressBook($addressBookId),
+            $this->getSyncSettingsHash(),
+            $this->getSyncMaxStalenessMinutes()
         );
     }
 
@@ -462,9 +471,27 @@ class CarddavBackend extends AbstractBackend implements SyncSupport
             SyncState::TYPE_ADDRESSBOOK,
             $addressBookId,
             $syncToken === null ? null : (string)$syncToken,
-            $this->getSyncResourcesForAddressBook($addressBookId),
+            fn(): array => $this->getSyncResourcesForAddressBook($addressBookId),
+            $this->getSyncSettingsHash(),
+            $this->getSyncMaxStalenessMinutes(),
             $limit === null ? null : (int)$limit
         );
+    }
+
+    /**
+     * Build the settings fingerprint of a CardDAV collection cache.
+     *
+     * @return string 64 character SHA-256 hash
+     */
+    private function getSyncSettingsHash(): string
+    {
+        $settings = $this->getSettingValues();
+
+        return $this->createSyncSettingsHash(array(
+            'addressbook_roles' => $this->normalizeSyncSettingIds($settings['dav_addressbook_roles'] ?? array()),
+            'combined_addressbook' => (bool)($settings['dav_combined_addressbook_enabled'] ?? false),
+            'etag_format_version' => self::ETAG_FORMAT_VERSION
+        ));
     }
 
     /**

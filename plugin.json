@@ -1,7 +1,7 @@
 {
     "name": "PLG_DAV_HEADLINE",
     "description": "PLG_DAV_DESCRIPTION",
-    "version": "1.0.0",
+    "version": "1.0.0-beta.1",
     "author": "nanoflow",
     "url": "https://github.com/nanoflow/dav",
     "icon": "bi-calendar3",
@@ -52,6 +52,15 @@
             "default": false,
             "label": "PLG_DAV_PREFERENCES_BROWSER",
             "description": "PLG_DAV_PREFERENCES_BROWSER_DESC"
+        },
+        "dav_sync_max_staleness_minutes": {
+            "type": "integer",
+            "default": 15,
+            "min": 0,
+            "max": 1440,
+            "step": 1,
+            "label": "PLG_DAV_PREFERENCES_SYNC_MAX_STALENESS",
+            "description": "PLG_DAV_PREFERENCES_SYNC_MAX_STALENESS_DESC"
         }
     }
 }

@@ -36,7 +36,7 @@ class PluginManifestTest extends AdmidioTestCase
 
         $this->assertSame('PLG_DAV_HEADLINE', $manifest['name']);
         $this->assertSame('PLG_DAV_DESCRIPTION', $manifest['description']);
-        $this->assertSame('1.0.0', $manifest['version']);
+        $this->assertSame('1.0.0-beta.1', $manifest['version']);
         $this->assertSame('>=6.0', $manifest['requires']['admidio']);
         $this->assertSame('>=8.2', $manifest['requires']['php']);
         $this->assertSame(array('AdmidioPlugin\\Dav\\' => 'src/'), $manifest['autoload']);
@@ -60,7 +60,8 @@ class PluginManifestTest extends AdmidioTestCase
                 'dav_addressbook_roles',
                 'dav_combined_addressbook_enabled',
                 'dav_calendar_categories',
-                'dav_browser_enabled'
+                'dav_browser_enabled',
+                'dav_sync_max_staleness_minutes'
             ),
             array_keys($manifest['settings'])
         );
@@ -74,6 +75,11 @@ class PluginManifestTest extends AdmidioTestCase
         $this->assertSame(array(), $manifest['settings']['dav_calendar_categories']['default']);
         $this->assertSame('boolean', $manifest['settings']['dav_browser_enabled']['type']);
         $this->assertFalse($manifest['settings']['dav_browser_enabled']['default']);
+        $this->assertSame('integer', $manifest['settings']['dav_sync_max_staleness_minutes']['type']);
+        $this->assertSame(15, $manifest['settings']['dav_sync_max_staleness_minutes']['default']);
+        $this->assertSame(0, $manifest['settings']['dav_sync_max_staleness_minutes']['min']);
+        $this->assertSame(1440, $manifest['settings']['dav_sync_max_staleness_minutes']['max']);
+        $this->assertSame(1, $manifest['settings']['dav_sync_max_staleness_minutes']['step']);
     }
 
     /**

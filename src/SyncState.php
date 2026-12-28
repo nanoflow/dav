@@ -20,9 +20,19 @@ use PDOException;
  * getctag stay valid for incremental reports. Snapshots expire after 30 days without being used;
  * expired tokens are rejected with the invalid-sync-token precondition, which makes the client
  * start over with an initial sync.
+ *
+ * The current resource map of a collection is cached per organization, user and collection for
+ * the configured maximum staleness. Polling clients therefore reuse the token and the diff basis
+ * without scanning users or events again until the cache expires.
  */
 class SyncState
 {
+    /**
+     * Version of the cached head structure. It is part of the settings fingerprint so a change
+     * to the cached representation invalidates all cached heads.
+     */
+    public const CACHE_FORMAT_VERSION = 1;
+
     /**
      * Collection type of a CalDAV calendar.
      */
@@ -65,6 +75,11 @@ class SyncState
     private const TABLE = 'plugin_dav_sync';
 
     /**
+     * The database table name of the cached current resource maps without a prefix.
+     */
+    private const CACHE_TABLE = 'plugin_dav_sync_cache';
+
+    /**
      * Compute the sync token of a resource map.
      *
      * The map is sorted by URI so the token does not depend on the order in which a backend
@@ -87,16 +102,22 @@ class SyncState
      *
      * @param string $type Collection type, one of the TYPE_* constants
      * @param string $collectionId Identifier of the address book or calendar
-     * @param array<string,string> $resources Current map of resource URI to ETag
+     * @param callable():array<string,string> $resourceProvider Builds the current resource map
+     * @param string $settingsHash Fingerprint of settings that influence the resource map
+     * @param int $maxStalenessMinutes Maximum age of a cached resource map, or 0 to disable caching
      * @return string The current sync token
      */
-    public function getToken(string $type, string $collectionId, array $resources): string
-    {
-        $resources = self::canonicalResources($resources);
-        $token = self::createToken($resources);
-        $this->storeSnapshot($type, $collectionId, $token, $resources);
+    public function getToken(
+        string $type,
+        string $collectionId,
+        callable $resourceProvider,
+        string $settingsHash,
+        int $maxStalenessMinutes
+    ): string {
+        $snapshot = $this->getCurrentSnapshot($type, $collectionId, $resourceProvider, $settingsHash, $maxStalenessMinutes);
+        $this->storeSnapshot($type, $collectionId, $snapshot['token'], $snapshot['resources']);
 
-        return $token;
+        return $snapshot['token'];
     }
 
     /**
@@ -112,14 +133,39 @@ class SyncState
      * @param string $type Collection type, one of the TYPE_* constants
      * @param string $collectionId Identifier of the address book or calendar
      * @param string|null $syncToken Token supplied by the client, or null for the initial sync
-     * @param array<string,string> $resources Current map of resource URI to ETag
+     * @param callable():array<string,string> $resourceProvider Builds the current resource map
+     * @param string $settingsHash Fingerprint of settings that influence the resource map
+     * @param int $maxStalenessMinutes Maximum age of a cached resource map, or 0 to disable caching
      * @param int|null $limit Maximum number of changed resources the client asked for
      * @return array{syncToken:string,added:array<int,string>,modified:array<int,string>,deleted:array<int,string>,result_truncated?:bool}|null
      */
-    public function getChanges(string $type, string $collectionId, ?string $syncToken, array $resources, ?int $limit = null): ?array
-    {
-        $resources = self::canonicalResources($resources);
-        $currentToken = self::createToken($resources);
+    public function getChanges(
+        string $type,
+        string $collectionId,
+        ?string $syncToken,
+        callable $resourceProvider,
+        string $settingsHash,
+        int $maxStalenessMinutes,
+        ?int $limit = null
+    ): ?array {
+        $snapshot = $this->getCurrentSnapshot($type, $collectionId, $resourceProvider, $settingsHash, $maxStalenessMinutes);
+        $resources = $snapshot['resources'];
+        $currentToken = $snapshot['token'];
+
+        if ($syncToken !== null && $syncToken !== '' && $syncToken === $currentToken) {
+            $snapshotRow = $this->findSnapshotRow($type, $collectionId, $syncToken);
+            if ($snapshotRow === null || $snapshotRow['sync_timestamp_create'] < $this->getRetentionCutoff()) {
+                return null;
+            }
+            $this->touchSnapshotIfDue($snapshotRow, (string)DATETIME_NOW);
+
+            return array(
+                'syncToken' => $currentToken,
+                'added' => array(),
+                'modified' => array(),
+                'deleted' => array()
+            );
+        }
 
         if ($syncToken === null || $syncToken === '') {
             $previousResources = array();
@@ -187,6 +233,263 @@ class SyncState
         }
 
         return $result;
+    }
+
+    /**
+     * Return the current token and resource map, using the head cache when it is fresh.
+     *
+     * @param string $type Collection type, one of the TYPE_* constants
+     * @param string $collectionId Identifier of the address book or calendar
+     * @param callable():array<string,string> $resourceProvider Builds the current resource map
+     * @param string $settingsHash Fingerprint of settings that influence the resource map
+     * @param int $maxStalenessMinutes Maximum age of a cached resource map, or 0 to disable caching
+     * @return array{token:string,resources:array<string,string>} Current token and resource map
+     */
+    private function getCurrentSnapshot(
+        string $type,
+        string $collectionId,
+        callable $resourceProvider,
+        string $settingsHash,
+        int $maxStalenessMinutes
+    ): array {
+        if ($maxStalenessMinutes > 0) {
+            $cached = $this->loadCachedSnapshot($type, $collectionId, $settingsHash, $maxStalenessMinutes);
+            if ($cached !== null) {
+                return $cached;
+            }
+        }
+
+        $resources = self::canonicalResources((array)$resourceProvider());
+        $token = self::createToken($resources);
+
+        if ($maxStalenessMinutes > 0) {
+            $this->storeCachedSnapshot($type, $collectionId, $token, $settingsHash, $resources);
+        }
+
+        return array('token' => $token, 'resources' => $resources);
+    }
+
+    /**
+     * Read a fresh cached current resource map of the current user and organization.
+     *
+     * @param string $type Collection type
+     * @param string $collectionId Identifier of the collection
+     * @param string $settingsHash Expected fingerprint of the settings
+     * @param int $maxStalenessMinutes Maximum age of the cached map in minutes
+     * @return array{token:string,resources:array<string,string>}|null Cached snapshot, or null if missing, stale or outdated
+     */
+    private function loadCachedSnapshot(
+        string $type,
+        string $collectionId,
+        string $settingsHash,
+        int $maxStalenessMinutes
+    ): ?array {
+        global $gDb;
+
+        $sql = 'SELECT cache_token, cache_resources, cache_settings_hash, cache_computed_at
+                  FROM ' . $this->getCacheTableName() . '
+                 WHERE cache_org_id = ?
+                   AND cache_usr_id = ?
+                   AND cache_collection_type = ?
+                   AND cache_collection_id = ?';
+        $statement = $gDb->queryPrepared($sql, array(
+            $this->getOrganizationId(),
+            $this->getUserId(),
+            $type,
+            $collectionId
+        ), false);
+        if ($statement === false) {
+            return null;
+        }
+
+        $row = $statement->fetch(\PDO::FETCH_ASSOC);
+        if (!is_array($row)) {
+            return null;
+        }
+        if ((string)$row['cache_settings_hash'] !== $settingsHash
+            || !$this->isHeadFresh((string)$row['cache_computed_at'], $maxStalenessMinutes)) {
+            return null;
+        }
+
+        $resources = json_decode((string)$row['cache_resources'], true);
+        if (!is_array($resources)) {
+            return null;
+        }
+
+        return array(
+            'token' => (string)$row['cache_token'],
+            'resources' => self::canonicalResources($resources)
+        );
+    }
+
+    /**
+     * Whether a cached resource map is still within the configured maximum staleness.
+     *
+     * @param string $computedAt Database timestamp of the cached resource map
+     * @param int $maxStalenessMinutes Maximum age of the cached map in minutes
+     * @return bool True if the cached map may be used
+     */
+    private function isHeadFresh(string $computedAt, int $maxStalenessMinutes): bool
+    {
+        $computedTimestamp = strtotime($computedAt);
+        $nowTimestamp = strtotime((string)DATETIME_NOW);
+        if ($computedTimestamp === false || $nowTimestamp === false) {
+            return false;
+        }
+
+        $expiresAt = (new \DateTimeImmutable('@' . $computedTimestamp))
+            ->add(new \DateInterval('PT' . $maxStalenessMinutes . 'M'))
+            ->getTimestamp();
+
+        return $nowTimestamp <= $expiresAt;
+    }
+
+    /**
+     * Store the current resource map as the cached head of a collection.
+     *
+     * @param string $type Collection type
+     * @param string $collectionId Identifier of the collection
+     * @param string $token Current sync token
+     * @param string $settingsHash Fingerprint of the settings that produced the map
+     * @param array<string,string> $resources Current map of resource URI to ETag
+     * @return void
+     */
+    private function storeCachedSnapshot(
+        string $type,
+        string $collectionId,
+        string $token,
+        string $settingsHash,
+        array $resources
+    ): void {
+        global $gDb;
+
+        $tableName = $this->getCacheTableName();
+        $now = (string)DATETIME_NOW;
+        $encodedResources = (string)json_encode(self::canonicalResources($resources), JSON_THROW_ON_ERROR);
+        $updateParams = array(
+            $token,
+            $encodedResources,
+            $settingsHash,
+            $now,
+            $this->getOrganizationId(),
+            $this->getUserId(),
+            $type,
+            $collectionId
+        );
+        $updateSql = 'UPDATE ' . $tableName . '
+                         SET cache_token = ?,
+                             cache_resources = ?,
+                             cache_settings_hash = ?,
+                             cache_computed_at = ?
+                       WHERE cache_org_id = ?
+                         AND cache_usr_id = ?
+                         AND cache_collection_type = ?
+                         AND cache_collection_id = ?';
+        $updateStatement = $gDb->queryPrepared($updateSql, $updateParams, false);
+        if ($updateStatement === false) {
+            $this->logCacheWarning('The DAV sync cache could not be updated.');
+            return;
+        }
+        if ($updateStatement->rowCount() > 0) {
+            $this->cleanupExpiredCachedSnapshots();
+            return;
+        }
+
+        // MySQL reports zero changed rows when an UPDATE writes identical values. An existing row
+        // is already up to date in that case and must not be inserted a second time.
+        if ($this->hasCachedSnapshotRow($type, $collectionId)) {
+            $this->cleanupExpiredCachedSnapshots();
+            return;
+        }
+
+        $insertSql = 'INSERT INTO ' . $tableName . '
+                            (cache_org_id, cache_usr_id, cache_collection_type, cache_collection_id,
+                             cache_token, cache_resources, cache_settings_hash, cache_computed_at)
+                      VALUES (?, ?, ?, ?, ?, ?, ?, ?)';
+        $insertParams = array(
+            $this->getOrganizationId(),
+            $this->getUserId(),
+            $type,
+            $collectionId,
+            $token,
+            $encodedResources,
+            $settingsHash,
+            $now
+        );
+        $insertStatement = $gDb->queryPrepared($insertSql, $insertParams, false);
+        if ($insertStatement === false) {
+            // Another request may have inserted the row between the update and the insert.
+            if (!$this->hasCachedSnapshotRow($type, $collectionId)) {
+                $this->logCacheWarning('The DAV sync cache could not be stored.');
+                return;
+            }
+            $retryStatement = $gDb->queryPrepared($updateSql, $updateParams, false);
+            if ($retryStatement === false) {
+                $this->logCacheWarning('The DAV sync cache could not be updated after a concurrent insert.');
+                return;
+            }
+        }
+
+        $this->cleanupExpiredCachedSnapshots();
+    }
+
+    /**
+     * Whether a cached head row exists for the given collection and the current organization/user.
+     *
+     * @param string $type Collection type
+     * @param string $collectionId Identifier of the collection
+     * @return bool True if the cache row exists
+     */
+    private function hasCachedSnapshotRow(string $type, string $collectionId): bool
+    {
+        global $gDb;
+
+        $sql = 'SELECT cache_id
+                  FROM ' . $this->getCacheTableName() . '
+                 WHERE cache_org_id = ?
+                   AND cache_usr_id = ?
+                   AND cache_collection_type = ?
+                   AND cache_collection_id = ?';
+        $statement = $gDb->queryPrepared($sql, array(
+            $this->getOrganizationId(),
+            $this->getUserId(),
+            $type,
+            $collectionId
+        ), false);
+        if ($statement === false) {
+            return false;
+        }
+
+        return $statement->fetchColumn() !== false;
+    }
+
+    /**
+     * Log a cache write failure without turning the optional cache into a DAV failure.
+     *
+     * @param string $message Diagnostic message for the error log
+     * @return void
+     */
+    private function logCacheWarning(string $message): void
+    {
+        global $gLogger;
+
+        if (isset($gLogger) && is_object($gLogger)) {
+            $gLogger->warning($message);
+        }
+    }
+
+    /**
+     * Delete cached heads that have not been computed within the snapshot retention period.
+     *
+     * @return void
+     */
+    private function cleanupExpiredCachedSnapshots(): void
+    {
+        global $gDb;
+
+        $sql = 'DELETE FROM ' . $this->getCacheTableName() . '
+                 WHERE cache_computed_at < ?';
+        $gDb->queryPrepared($sql, array($this->getRetentionCutoff()), false);
     }
 
     /**
@@ -431,5 +734,15 @@ class SyncState
     private function getTableName(): string
     {
         return TABLE_PREFIX . '_' . self::TABLE;
+    }
+
+    /**
+     * The prefixed table name of the sync cache table.
+     *
+     * @return string Fully qualified table name
+     */
+    private function getCacheTableName(): string
+    {
+        return TABLE_PREFIX . '_' . self::CACHE_TABLE;
     }
 }
