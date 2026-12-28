@@ -42,9 +42,12 @@ updating an existing installation runs the plugin update script.
 When **Calendar participation responses** (`dav_caldav_scheduling_enabled`) is
 enabled on the preferences page, the CalDAV endpoint advertises RFC 6638
 scheduling properties on the principals. Events with participation then carry an
-`ORGANIZER` (the event creator) and the requesting user's own `ATTENDEE` line
-with their current `PARTSTAT` (`NEEDS-ACTION`, `ACCEPTED`, `TENTATIVE` or
-`DECLINED`). Other participants and their addresses are never exported.
+`ORGANIZER` (the event creator, falling back to the organization administrator
+address if the creator has no email) and the active participants as `ATTENDEE`
+lines with their current `PARTSTAT` (`NEEDS-ACTION`, `ACCEPTED`, `TENTATIVE` or
+`DECLINED`). The requesting user's line uses their calendar user address so the
+client can match it; other participants are exported with their display name and
+an opaque account UUID, without exposing their email address.
 
 A client answers yes / maybe / no either by posting an iTIP `METHOD:REPLY` to
 the scheduling outbox of the authenticated user

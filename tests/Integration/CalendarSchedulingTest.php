@@ -317,6 +317,52 @@ class CalendarSchedulingTest extends DavTestCase
     }
 
     /**
+     * Test that all active participants are exported as invitees without exposing their emails.
+     *
+     * @testdox The export lists active participants as invitees with names and opaque addresses
+     */
+    public function testExportListsOtherInvitees(): void
+    {
+        $context = $this->createSchedulingContext('davsched9');
+        $other = $this->createUser($context['org'], 'davsched9other');
+        $this->setProfile($context['org'], $other, array('FIRST_NAME' => 'Otto', 'LAST_NAME' => 'Other', 'EMAIL' => 'davsched9.other@example.local'));
+        $this->getFixture()->assignUserToRole((int)$other['usr_id'], (int)$context['eligibleRole']['rol_id']);
+        $this->getFixture()->assignUserToRole((int)$other['usr_id'], (int)$context['eventRole']['rol_id']);
+        $this->withCurrentUser($context['admin']['user'], (int)$context['org']['org_id'], true, function () use ($context, $other): void {
+            $member = new \Admidio\Roles\Entity\Membership($this->getDatabase());
+            $member->readDataByRoleAndUser((int)$context['eventRole']['rol_id'], (int)$other['usr_id']);
+            $member->setValue('mem_approved', Participants::STATE_ATTENDING);
+            $member->save();
+        });
+
+        $object = $this->readCalendarObject($context, $context['viewer']);
+        $data = $this->unfold($object['calendardata']);
+        $this->assertSame(2, substr_count($data, 'ATTENDEE;'));
+        $this->assertStringContainsString('CN=Otto Other', $data);
+        $this->assertStringContainsString('ATTENDEE;CUTYPE=INDIVIDUAL;ROLE=REQ-PARTICIPANT;PARTSTAT=ACCEPTED;CN=Otto Other;SCHEDULE-AGENT=SERVER:urn:uuid:' . $other['usr_uuid'], $data);
+        $this->assertStringContainsString('CN=Vera Viewer', $data);
+        $this->assertStringNotContainsString('davsched9.other@example.local', $data);
+    }
+
+    /**
+     * Test that an event creator without an email falls back to the organization address.
+     *
+     * @testdox An organizer without a profile email uses the organization administrator address
+     */
+    public function testOrganizerFallsBackToOrganizationEmail(): void
+    {
+        $context = $this->createSchedulingContext('davsched10');
+        $this->setProfile($context['org'], $context['admin'], array('EMAIL' => '', 'FIRST_NAME' => 'Ada', 'LAST_NAME' => 'Admin'));
+
+        $object = $this->readCalendarObject($context, $context['viewer']);
+        $data = $this->unfold($object['calendardata']);
+        $this->assertStringContainsString(
+            'ORGANIZER;CN=Ada Admin;SCHEDULE-AGENT=SERVER:mailto:admin@example.local',
+            $data
+        );
+    }
+
+    /**
      * Test that an iTIP reply updates state, ETag and the exported attendee line.
      *
      * @testdox Scheduling replies change the participation and the exported status
