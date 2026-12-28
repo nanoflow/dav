@@ -118,6 +118,22 @@ class CalendarBackend extends AbstractBackend
     }
 
     /**
+     * Updates properties for a calendar.
+     *
+     * Calendars are projections of the Admidio event categories, so their properties are managed
+     * in Admidio. The sabre abstract backend would silently ignore the patch; the read-only
+     * contract of this server refuses it instead.
+     *
+     * @param mixed $calendarId
+     * @param \Sabre\DAV\PropPatch $propPatch
+     * @return void
+     */
+    public function updateCalendar($calendarId, \Sabre\DAV\PropPatch $propPatch)
+    {
+        throw new NotImplemented('Updating calendars is not supported');
+    }
+
+    /**
      * Delete a calendar and all it's objects.
      *
      * @param mixed $calendarId
