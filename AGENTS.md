@@ -16,9 +16,10 @@ Read-only CardDAV/CalDAV server for Admidio 6, built on sabre/dav. It is a
   a separate, explicitly commissioned project — never "just add" a PUT path.
   The one deliberately scoped exception is the optional CalDAV scheduling reply
   (`dav_caldav_scheduling_enabled`): an iTIP REPLY posted to a user's scheduling
-  outbox changes that user's own participation through the core participation
-  service. It never modifies calendar resources. Event creation or editing stays
-  a separate, explicitly commissioned project.
+  outbox or an implicit scheduling PUT of a calendar object that changes only
+  the user's own `PARTSTAT` changes that user's participation through the core
+  participation service. It never changes event data. Event creation or editing
+  stays a separate, explicitly commissioned project.
 - **Admidio 6 only on main.** The Admidio 5 predecessor is preserved on the
   `adm5` branch; main tracks Admidio 6 and nothing else.
 - **Stay close to sabre's reference implementation of the adapters.** Method

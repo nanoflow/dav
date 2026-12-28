@@ -26,6 +26,7 @@ use Sabre\DAV\Exception\Forbidden;
 use Sabre\DAV\Server;
 use Sabre\HTTP\Request;
 use Sabre\HTTP\Response;
+use Sabre\VObject\Reader;
 
 require_once dirname(__DIR__) . '/Support/DavTestCase.php';
 
@@ -388,6 +389,98 @@ class CalendarSchedulingTest extends DavTestCase
         });
         $declined = $this->readCalendarObject($context, $context['viewer']);
         $this->assertStringContainsString('PARTSTAT=DECLINED', $this->unfold($declined['calendardata']));
+    }
+
+    /**
+     * Test that a client can answer through an implicit scheduling update of its calendar object.
+     *
+     * @testdox A PUT with a changed own PARTSTAT updates the participation
+     */
+    public function testImplicitSchedulingPutUpdatesParticipation(): void
+    {
+        $context = $this->createSchedulingContext('davsched7');
+        $before = $this->readCalendarObject($context, $context['viewer']);
+        $event = $this->loadEvent($context);
+        $participationService = new EventParticipationService($this->getDatabase());
+
+        $this->withCurrentUser($context['viewer']['user'], (int)$context['org']['org_id'], true, function () use ($context, $before, $event, $participationService) {
+            $vObject = Reader::read($before['calendardata']);
+            foreach ($vObject->getComponents() as $component) {
+                if ($component->name !== 'VEVENT') {
+                    continue;
+                }
+                foreach ($component->SELECT('ATTENDEE') as $attendee) {
+                    if (str_contains((string)$attendee->getValue(), 'viewer@example.local')) {
+                        $attendee['PARTSTAT'] = 'ACCEPTED';
+                    }
+                }
+            }
+            $body = $vObject->serialize();
+            $vObject->destroy();
+
+            $response = $this->sendAuthenticatedRequest(
+                $this->createDavServer(),
+                'PUT',
+                'calendars/' . $context['viewer']['usr_login_name'] . '/' . $context['category']['cat_uuid']
+                    . '/' . $event->getValue('dat_uuid', 'database') . '.ics',
+                $context['viewer'],
+                $body
+            );
+
+            $this->assertSame(204, $response->getStatus());
+            $this->assertNotSame('', (string)$response->getHeader('ETag'));
+            $this->assertSame(
+                Participants::STATE_ATTENDING,
+                $participationService->getActiveState($event, $context['viewer']['user'])
+            );
+        });
+
+        $after = $this->readCalendarObject($context, $context['viewer']);
+        $this->assertNotSame($before['etag'], $after['etag']);
+        $this->assertStringContainsString('PARTSTAT=ACCEPTED', $this->unfold($after['calendardata']));
+    }
+
+    /**
+     * Test that a PUT changing event data without a participation response is refused.
+     *
+     * @testdox A PUT that only edits event fields is refused
+     */
+    public function testPutWithoutParticipationChangeIsRefused(): void
+    {
+        $context = $this->createSchedulingContext('davsched8');
+        $before = $this->readCalendarObject($context, $context['viewer']);
+        $event = $this->loadEvent($context);
+
+        $this->withCurrentUser($context['viewer']['user'], (int)$context['org']['org_id'], true, function () use ($context, $before, $event) {
+            $vObject = Reader::read($before['calendardata']);
+            foreach ($vObject->getComponents() as $component) {
+                if ($component->name === 'VEVENT') {
+                    $component->SUMMARY = 'Changed from client';
+                }
+            }
+            $body = $vObject->serialize();
+            $vObject->destroy();
+
+            try {
+                $this->sendAuthenticatedRequest(
+                    $this->createDavServer(),
+                    'PUT',
+                    'calendars/' . $context['viewer']['usr_login_name'] . '/' . $context['category']['cat_uuid']
+                        . '/' . $event->getValue('dat_uuid', 'database') . '.ics',
+                    $context['viewer'],
+                    $body
+                );
+                $this->fail('A non-participation PUT must be refused.');
+            } catch (Forbidden $exception) {
+                $this->assertStringContainsString('participation response', $exception->getMessage());
+            }
+        });
+
+        $this->assertSame('Team meeting', (string)$this->loadEvent($context)->getValue('dat_headline'));
+        $this->assertNull(
+            (new EventParticipationService($this->getDatabase()))
+                ->getActiveState($event, $context['viewer']['user'])
+        );
     }
 
     /**

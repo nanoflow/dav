@@ -4,10 +4,14 @@ declare(strict_types=1);
 namespace AdmidioPlugin\Dav;
 
 use Admidio\Categories\Entity\Category;
+use Admidio\Events\Entity\Event;
 use Admidio\Events\Repository\EventRecurrenceRepository;
 use Admidio\Events\Repository\EventRepository;
 use Admidio\Events\Service\EventICalExportService;
 use Admidio\Events\Service\EventICalSchedulingService;
+use Admidio\Events\Service\EventParticipationService;
+use Admidio\Events\ValueObject\Participants;
+use Admidio\Infrastructure\Exception as AdmidioException;
 use Admidio\Infrastructure\Language;
 use Admidio\Users\Entity\User;
 
@@ -15,7 +19,12 @@ use Sabre\CalDAV\Backend\AbstractBackend;
 use Sabre\CalDAV\Backend\SyncSupport;
 use Sabre\CalDAV\Plugin;
 use Sabre\CalDAV\Xml\Property\SupportedCalendarComponentSet;
+use Sabre\DAV\Exception\BadRequest;
+use Sabre\DAV\Exception\Forbidden;
+use Sabre\DAV\Exception\NotFound;
 use Sabre\DAV\Exception\NotImplemented;
+use Sabre\VObject\ParseException;
+use Sabre\VObject\Reader;
 
 /**
  * Admidio CalDAV backend.
@@ -418,8 +427,136 @@ class CalendarBackend extends AbstractBackend implements SyncSupport
      */
     public function updateCalendarObject($calendarId, $objectUri, $calendarData)
     {
-        throw new NotImplemented('Updating calendar objects is not supported');
+        global $gDb;
+
+        if (!$this->isSchedulingEnabled()) {
+            throw new NotImplemented('Updating calendar objects is not supported');
+        }
+
+        $calendarId = (string)$calendarId;
+        $objectUri = (string)$objectUri;
+        if (!$this->isCalendarVisible($calendarId)) {
+            throw new NotFound('Calendar not found');
+        }
+        $calendarObjects = $this->getCalendarObjectData($calendarId);
+        if (!isset($calendarObjects[$objectUri])) {
+            throw new NotFound('Calendar object not found');
+        }
+
+        $user = $this->getRequestingUser();
+        if ($user === null) {
+            throw new Forbidden('No authenticated user');
+        }
+
+        if (is_resource($calendarData)) {
+            $calendarData = stream_get_contents($calendarData);
+        }
+        try {
+            $vObject = Reader::read((string)$calendarData);
+        } catch (ParseException $exception) {
+            throw new BadRequest('The request body must be a valid iCalendar object. Parse error: ' . $exception->getMessage());
+        }
+
+        $object = $calendarObjects[$objectUri];
+        $partstat = $this->readOwnPartstatFromVCalendar($vObject, $user, (string)$object['eventRow']['dat_uuid']);
+        $vObject->destroy();
+
+        $event = new Event($gDb);
+        $event->setArray($object['eventRow']);
+        $participationService = new EventParticipationService($gDb);
+        $currentState = $participationService->getActiveState($event, $user);
+        $currentPartstat = match ($currentState) {
+            Participants::STATE_ATTENDING => 'ACCEPTED',
+            Participants::STATE_TENTATIVE => 'TENTATIVE',
+            Participants::STATE_REFUSED => 'DECLINED',
+            default => 'NEEDS-ACTION'
+        };
+
+        if ($partstat === $currentPartstat) {
+            throw new Forbidden('Only a participation response may change a calendar object');
+        }
+
+        $mode = match ($partstat) {
+            'ACCEPTED' => EventParticipationService::MODE_ATTEND,
+            'TENTATIVE' => EventParticipationService::MODE_TENTATIVE,
+            'DECLINED' => EventParticipationService::MODE_CANCEL,
+            default => throw new BadRequest('Unsupported participation status "' . $partstat . '"')
+        };
+
+        try {
+            $participationService->changeParticipation($event, $user, $mode, $user);
+        } catch (AdmidioException $exception) {
+            throw new Forbidden($exception->getMessage());
+        }
+
+        if ($this->getSyncMaxStalenessMinutes() > 0) {
+            (new SyncState())->invalidateCachedHead(SyncState::TYPE_CALENDAR, $calendarId);
+        }
+
+        // Rebuild the resource map of this request with the new participation state so the response
+        // carries the ETag of the data the client will receive next.
+        unset($this->calendarObjects[$calendarId], $this->renderedCalendarObjects[$calendarId], $this->syncResources[$calendarId]);
+        $updatedObjects = $this->getCalendarObjectData($calendarId);
+
+        return $updatedObjects[$objectUri]['etag'] ?? null;
     }
+
+    /**
+     * Read the participation status of the requesting user from a submitted calendar object.
+     *
+     * @param \Sabre\VObject\Component $vObject Parsed submitted calendar data
+     * @param User $user Requesting user
+     * @param string $expectedUid UID of the calendar resource being updated
+     * @return string Participation status of the requesting user
+     * @throws BadRequest If the calendar data is not a single valid VEVENT response
+     * @throws Forbidden If the submitted data has no attendee line for the requesting user
+     */
+    private function readOwnPartstatFromVCalendar($vObject, User $user, string $expectedUid): string
+    {
+        global $gDb;
+
+        $schedulingService = new EventICalSchedulingService($gDb);
+        $userAddresses = array_map(
+            static fn(string $address): string => strtolower(trim($address)),
+            $schedulingService->getCalendarUserAddresses($user)
+        );
+
+        $states = array();
+        $foundEvent = false;
+        foreach ($vObject->getComponents() as $component) {
+            if ($component->name !== 'VEVENT') {
+                continue;
+            }
+            $foundEvent = true;
+            if (trim((string)$component->UID) !== $expectedUid) {
+                throw new BadRequest('A calendar object update must keep the event UID');
+            }
+            foreach ($component->SELECT('ATTENDEE') as $attendee) {
+                if (!in_array(strtolower(trim((string)$attendee->getValue())), $userAddresses, true)) {
+                    continue;
+                }
+                $partstatProperty = $attendee['PARTSTAT'] ?? null;
+                $partstat = $partstatProperty !== null ? strtoupper(trim((string)$partstatProperty->getValue())) : '';
+                if ($partstat === '') {
+                    throw new BadRequest('The attendee must contain a PARTSTAT');
+                }
+                $states[$partstat] = true;
+            }
+        }
+
+        if (!$foundEvent) {
+            throw new BadRequest('The calendar object must contain a VEVENT');
+        }
+        if (count($states) === 0) {
+            throw new Forbidden('Only a participation response may change a calendar object');
+        }
+        if (count($states) > 1) {
+            throw new BadRequest('The calendar object contains conflicting participation statuses');
+        }
+
+        return (string)array_key_first($states);
+    }
+
 
     /**
      * Deletes an existing calendar object.

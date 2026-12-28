@@ -46,10 +46,14 @@ scheduling properties on the principals. Events with participation then carry an
 with their current `PARTSTAT` (`NEEDS-ACTION`, `ACCEPTED`, `TENTATIVE` or
 `DECLINED`). Other participants and their addresses are never exported.
 
-A client answers yes / maybe / no by posting an iTIP `METHOD:REPLY` to the
-scheduling outbox of the authenticated user
-(`calendars/<login>/outbox/`). Admidio applies the reply as the authenticated
-user through the same rules as the participation action of the event module:
+A client answers yes / maybe / no either by posting an iTIP `METHOD:REPLY` to
+the scheduling outbox of the authenticated user
+(`calendars/<login>/outbox/`) or by an implicit scheduling `PUT` of the calendar
+object in which only the user's own `ATTENDEE` changes its `PARTSTAT`. The
+calendar and event resources stay read-only for every other change: creating or
+deleting resources and updating event data are refused. Admidio applies the
+response as the authenticated user through the same rules as the participation
+action of the event module:
 the deadline and participant limit are checked, leaders may answer, and the
 `events_save_cancellations` setting decides whether a cancellation is stored as
 refused or removes the membership. A reply only carries the participation
@@ -57,9 +61,9 @@ status, so comments and additional guests stay unchanged. Participation is
 per event series, not per occurrence: a `RECURRENCE-ID` in the reply is ignored
 and the whole series is answered.
 
-The calendars themselves stay read-only. The change updates the user's own
-exported attendee line and ETag, and it invalidates the cached sync head of that
-user and calendar immediately. A reply that violates the event rules is answered
+The calendar data stays read-only. The change updates the user's own exported
+attendee line and ETag, and it invalidates the cached sync head of that user and
+calendar immediately. A reply that violates the event rules is answered
 with a non-success `request-status` in the CalDAV schedule-response document.
 
 ## Requirements

@@ -36,6 +36,25 @@ class DavSchedulePlugin extends BaseSchedulePlugin
     use BackendFunctions;
 
     /**
+     * Do not trigger sabre's automatic iTIP delivery when a calendar object is changed.
+     *
+     * Participation responses are applied directly by the calendar backend and the outbox handler.
+     * Letting sabre's broker send invitations or replies would create scheduling messages that the
+     * projected calendars cannot store.
+     *
+     * @param RequestInterface $request HTTP request of the write operation
+     * @param ResponseInterface $response HTTP response of the write operation
+     * @param VCalendar $vCal Parsed calendar data of the request
+     * @param string $calendarPath Path of the calendar collection
+     * @param bool $modified Whether a plugin modified the calendar data
+     * @param bool $isNew Whether the calendar object is new
+     * @return void
+     */
+    public function calendarObjectChange(RequestInterface $request, ResponseInterface $response, VCalendar $vCal, $calendarPath, &$modified, $isNew)
+    {
+    }
+
+    /**
      * Handle a POST to a principal's scheduling outbox.
      *
      * An iTIP REPLY is applied to the participation of the authenticated user. Other requests,

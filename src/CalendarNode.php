@@ -16,6 +16,45 @@ use Sabre\CalDAV\Calendar;
 class CalendarNode extends Calendar
 {
     /**
+     * Return the ACL of this calendar with the narrow write permission for participation responses.
+     *
+     * @return array<int,array<string,string|bool>> ACE list
+     */
+    public function getACL()
+    {
+        return $this->addSchedulingWritePrivilege(parent::getACL());
+    }
+
+    /**
+     * Return the ACL for calendar objects with the narrow write permission for participation responses.
+     *
+     * @return array<int,array<string,string|bool>> ACE list
+     */
+    public function getChildACL()
+    {
+        return $this->addSchedulingWritePrivilege(parent::getChildACL());
+    }
+
+    /**
+     * Add write-content for the calendar owner when scheduling responses are enabled.
+     *
+     * @param array<int,array<string,string|bool>> $acl ACL of the calendar node
+     * @return array<int,array<string,string|bool>> Extended ACL
+     */
+    private function addSchedulingWritePrivilege(array $acl): array
+    {
+        if ($this->caldavBackend instanceof CalendarBackend && $this->caldavBackend->isSchedulingEnabled()) {
+            $acl[] = array(
+                'privilege' => '{DAV:}write-content',
+                'principal' => $this->getOwner(),
+                'protected' => true,
+            );
+        }
+
+        return $acl;
+    }
+
+    /**
      * Return the current sync token of this calendar for the requesting user.
      *
      * @return string|null The current sync token, or null if no sync information is available
