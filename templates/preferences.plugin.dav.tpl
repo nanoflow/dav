@@ -15,6 +15,7 @@
         <h3 class="h5 mb-3 pb-2 border-bottom">{$l10n->get('PLG_DAV_SECTION_CALDAV')}</h3>
         {include 'sys-template-parts/form.checkbox.tpl' data=$elements['dav_caldav_enabled']}
         {include 'sys-template-parts/form.select.tpl' data=$elements['dav_calendar_categories']}
+        {include 'sys-template-parts/form.checkbox.tpl' data=$elements['dav_caldav_scheduling_enabled']}
     </div>
 
     <div class="mb-4">
@@ -68,6 +69,7 @@ $(function() {
         setDependentState('dav_addressbook_roles', carddavEnabled);
         setDependentState('dav_combined_addressbook_enabled', carddavEnabled);
         setDependentState('dav_calendar_categories', caldavEnabled);
+        setDependentState('dav_caldav_scheduling_enabled', caldavEnabled);
         setDependentState('dav_browser_enabled', anyProtocolEnabled);
 
         $('#dav_browser_link')
@@ -87,7 +89,7 @@ $(function() {
     // protocol keeps its configured roles, categories and options.
     if ($form.length) {
         $form[0].addEventListener('submit', function() {
-            $('#dav_addressbook_roles, #dav_combined_addressbook_enabled, #dav_calendar_categories, #dav_browser_enabled').prop('disabled', false);
+            $('#dav_addressbook_roles, #dav_combined_addressbook_enabled, #dav_calendar_categories, #dav_caldav_scheduling_enabled, #dav_browser_enabled').prop('disabled', false);
         }, true);
     }
 });

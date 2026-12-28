@@ -107,6 +107,8 @@ class PreferencesTest extends DavTestCase
 
         $this->assertSame(1, $xpath->query('//input[@id="dav_carddav_enabled" and @checked]')->length);
         $this->assertSame(1, $xpath->query('//input[@id="dav_caldav_enabled" and @checked]')->length);
+        $this->assertSame(0, $xpath->query('//input[@id="dav_caldav_scheduling_enabled" and @checked]')->length);
+        $this->assertSame(1, $xpath->query('//input[@id="dav_caldav_scheduling_enabled"]')->length);
         $this->assertSame(0, $xpath->query('//input[@id="dav_browser_enabled" and @checked]')->length);
         $this->assertSame(1, $xpath->query('//select[@id="dav_addressbook_roles"]//option[@value="' . $role['rol_id'] . '"]')->length);
         $this->assertSame(1, $xpath->query('//select[@id="dav_calendar_categories"]/option[@value="' . $firstCategory['cat_id'] . '"]')->length);
@@ -124,6 +126,7 @@ class PreferencesTest extends DavTestCase
             'dav_addressbook_roles' => array((string)$role['rol_id']),
             'dav_combined_addressbook_enabled' => '0',
             'dav_calendar_categories' => array((string)$firstCategory['cat_id'], (string)$secondCategory['cat_id']),
+            'dav_caldav_scheduling_enabled' => '1',
             'dav_browser_enabled' => '1',
             'dav_sync_max_staleness_minutes' => '30'
         ));
@@ -134,6 +137,7 @@ class PreferencesTest extends DavTestCase
         $this->assertTrue($values['dav_carddav_enabled']);
         $this->assertTrue($values['dav_caldav_enabled']);
         $this->assertFalse($values['dav_combined_addressbook_enabled']);
+        $this->assertTrue($values['dav_caldav_scheduling_enabled']);
         $this->assertTrue($values['dav_browser_enabled']);
         $this->assertSame(30, $values['dav_sync_max_staleness_minutes']);
         $this->assertSame(array((string)$role['rol_id']), array_map('strval', $values['dav_addressbook_roles']));
@@ -143,6 +147,7 @@ class PreferencesTest extends DavTestCase
         );
 
         list(, , $xpathAfterSave) = $this->renderForm();
+        $this->assertSame(1, $xpathAfterSave->query('//input[@id="dav_caldav_scheduling_enabled" and @checked]')->length);
         $this->assertSame(1, $xpathAfterSave->query('//input[@id="dav_browser_enabled" and @checked]')->length);
         $this->assertSame(0, $xpathAfterSave->query('//input[@id="dav_combined_addressbook_enabled" and @checked]')->length);
         $this->assertSame(
