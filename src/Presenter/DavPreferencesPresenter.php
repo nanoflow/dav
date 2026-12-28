@@ -139,6 +139,8 @@ final class DavPreferencesPresenter
             )
         );
 
+        self::addCheckbox($form, $settings, $values, 'dav_caldav_scheduling_enabled');
+
         self::addCheckbox($form, $settings, $values, 'dav_browser_enabled');
 
         $syncStalenessDefinition = $settings['dav_sync_max_staleness_minutes'];

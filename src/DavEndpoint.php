@@ -47,6 +47,7 @@ final class DavEndpoint
 
         $carddavEnabled = (bool)($settings['dav_carddav_enabled'] ?? false);
         $caldavEnabled = (bool)($settings['dav_caldav_enabled'] ?? false);
+        $schedulingEnabled = $caldavEnabled && (bool)($settings['dav_caldav_scheduling_enabled'] ?? false);
         $browserEnabled = (bool)($settings['dav_browser_enabled'] ?? false);
 
         $authBackend = new AuthBackend();
@@ -72,6 +73,9 @@ final class DavEndpoint
 
         if ($caldavEnabled) {
             $server->addPlugin(new CalDAV\Plugin());
+            if ($schedulingEnabled) {
+                $server->addPlugin(new DavSchedulePlugin());
+            }
         }
         if ($carddavEnabled) {
             $server->addPlugin(new CardDAV\Plugin());
@@ -80,7 +84,8 @@ final class DavEndpoint
         // RFC 6578 WebDAV collection sync (sync-collection report and sync-token property)
         $server->addPlugin(new DAV\Sync\Plugin());
 
-        // The HTML view shows the DAV tree in a browser. POST is disabled because the server is read-only.
+        // The HTML view shows the DAV tree in a browser. POST is disabled because the server is read-only;
+        // scheduling replies are handled by the scheduling plugin on the explicit outbox node.
         if ($browserEnabled) {
             $server->addPlugin(new DAV\Browser\Plugin(false));
         }

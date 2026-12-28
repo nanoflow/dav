@@ -79,7 +79,6 @@ class PrincipalBackend extends AbstractBackend
         // dates otherwise, and sabre does its own XML escaping when it serializes the response.
         // Legacy values keep HTML entities, which the DAV clients would show literally.
         $emailAddress = $this->decodeHtmlEntities((string)$user->getValue('EMAIL', 'database'));
-
         $principal = array(
             'id' => $user->getValue('usr_uuid', 'database'),
             'uri' => 'principals/' . $user->getValue('usr_login_name', 'database'),
@@ -87,8 +86,13 @@ class PrincipalBackend extends AbstractBackend
         );
         if ($emailAddress !== '') {
             // An empty email property would make sabre create an invalid "mailto:" entry of the
-            // calendar-user-address-set, so it is omitted for users without a profile email.
+            // calendar-user-address-set, so it is only returned when the user has a profile email.
             $principal['{http://sabredav.org/ns}email-address'] = $emailAddress;
+        } else {
+            // Users without an email address are identified by their stable account UUID in the
+            // iCalendar scheduling data. Advertise the same address to CalDAV clients so they can
+            // match their own ATTENDEE line.
+            $principal['{DAV:}alternate-URI-set'] = array('urn:uuid:' . $user->getValue('usr_uuid', 'database'));
         }
 
         return $principal;

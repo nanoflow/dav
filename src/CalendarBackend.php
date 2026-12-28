@@ -7,7 +7,9 @@ use Admidio\Categories\Entity\Category;
 use Admidio\Events\Repository\EventRecurrenceRepository;
 use Admidio\Events\Repository\EventRepository;
 use Admidio\Events\Service\EventICalExportService;
+use Admidio\Events\Service\EventICalSchedulingService;
 use Admidio\Infrastructure\Language;
+use Admidio\Users\Entity\User;
 
 use Sabre\CalDAV\Backend\AbstractBackend;
 use Sabre\CalDAV\Backend\SyncSupport;
@@ -38,7 +40,7 @@ class CalendarBackend extends AbstractBackend implements SyncSupport
      * representation can invalidate all stored calendar ETags even when the source rows did not
      * change.
      */
-    private const ETAG_FORMAT_VERSION = 2;
+    private const ETAG_FORMAT_VERSION = 3;
 
     /**
      * Calendar objects of the current DAV request, keyed by calendar id and object uri. Sabre asks
@@ -104,6 +106,31 @@ class CalendarBackend extends AbstractBackend implements SyncSupport
 
         $this->configuredCalendarCategoryIds = array_values($ids);
         return $this->configuredCalendarCategoryIds;
+    }
+
+    /**
+     * Whether clients may answer the participation of the requesting user through the scheduling outbox.
+     *
+     * The calendars themselves stay read-only. This setting only adds the organizer and the own
+     * attendee line to the export and enables the scheduling reply endpoint of the DAV server.
+     *
+     * @return bool True if calendar participation responses are enabled
+     */
+    public function isSchedulingEnabled(): bool
+    {
+        return (bool)($this->getSettingValues()['dav_caldav_scheduling_enabled'] ?? false);
+    }
+
+    /**
+     * The user of the current DAV request, or null if no user context is available.
+     *
+     * @return User|null Requesting user
+     */
+    private function getRequestingUser(): ?User
+    {
+        global $gCurrentUser;
+
+        return $gCurrentUser instanceof User ? $gCurrentUser : null;
     }
 
     /**
@@ -326,7 +353,8 @@ class CalendarBackend extends AbstractBackend implements SyncSupport
 
         $object = $calendarObjects[$objectUri];
         if (!isset($this->renderedCalendarObjects[$calendarId][$objectUri])) {
-            $calendarData = (string)(new EventICalExportService($gDb, $gTimezone))->createCalendar($object['eventRecords']);
+            $viewer = $this->isSchedulingEnabled() ? $this->getRequestingUser() : null;
+            $calendarData = (string)(new EventICalExportService($gDb, $gTimezone))->createCalendar($object['eventRecords'], $viewer);
             $this->renderedCalendarObjects[$calendarId][$objectUri] = array(
                 'calendardata' => $calendarData,
                 'size' => strlen($calendarData),
@@ -474,6 +502,7 @@ class CalendarBackend extends AbstractBackend implements SyncSupport
         return $this->createSyncSettingsHash(array(
             'calendar_categories' => $this->normalizeSyncSettingIds($settings['dav_calendar_categories'] ?? array()),
             'timezone' => (string)($gTimezone ?? ''),
+            'scheduling_enabled' => $this->isSchedulingEnabled(),
             'etag_format_version' => self::ETAG_FORMAT_VERSION
         ));
     }
@@ -743,7 +772,7 @@ class CalendarBackend extends AbstractBackend implements SyncSupport
      */
     private function createCalendarObjectEtag(array $eventRecords): string
     {
-        global $gTimezone;
+        global $gDb, $gTimezone;
 
         $records = array();
         foreach ($eventRecords as $eventRecord) {
@@ -763,6 +792,13 @@ class CalendarBackend extends AbstractBackend implements SyncSupport
             'recurrences' => $this->getRecurrenceDataForEtag($eventRecords),
             'cancelled' => $this->getCancelledRecurrenceDataForEtag($eventRecords),
         );
+
+        if ($this->isSchedulingEnabled()) {
+            $viewer = $this->getRequestingUser();
+            if ($viewer !== null && isset($gDb)) {
+                $payload['scheduling'] = (new EventICalSchedulingService($gDb))->getFingerprint($eventRecords, $viewer);
+            }
+        }
 
         return '"' . hash('sha256', serialize($payload)) . '"';
     }

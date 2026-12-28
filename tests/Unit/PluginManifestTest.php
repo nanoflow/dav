@@ -60,6 +60,7 @@ class PluginManifestTest extends AdmidioTestCase
                 'dav_addressbook_roles',
                 'dav_combined_addressbook_enabled',
                 'dav_calendar_categories',
+                'dav_caldav_scheduling_enabled',
                 'dav_browser_enabled',
                 'dav_sync_max_staleness_minutes'
             ),
@@ -73,6 +74,8 @@ class PluginManifestTest extends AdmidioTestCase
         $this->assertTrue($manifest['settings']['dav_combined_addressbook_enabled']['default']);
         $this->assertSame('array', $manifest['settings']['dav_calendar_categories']['type']);
         $this->assertSame(array(), $manifest['settings']['dav_calendar_categories']['default']);
+        $this->assertSame('boolean', $manifest['settings']['dav_caldav_scheduling_enabled']['type']);
+        $this->assertFalse($manifest['settings']['dav_caldav_scheduling_enabled']['default']);
         $this->assertSame('boolean', $manifest['settings']['dav_browser_enabled']['type']);
         $this->assertFalse($manifest['settings']['dav_browser_enabled']['default']);
         $this->assertSame('integer', $manifest['settings']['dav_sync_max_staleness_minutes']['type']);

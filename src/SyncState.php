@@ -270,6 +270,37 @@ class SyncState
     }
 
     /**
+     * Drop the cached current resource map of one collection for the current user.
+     *
+     * A write through the DAV endpoint changes the resource map of that user immediately. Without
+     * dropping the cached head the client would see the old ETag or sync token until the
+     * configured staleness expires.
+     *
+     * @param string $type Collection type, one of the TYPE_* constants
+     * @param string $collectionId Identifier of the address book or calendar
+     * @return void
+     */
+    public function invalidateCachedHead(string $type, string $collectionId): void
+    {
+        global $gDb;
+
+        $sql = 'DELETE FROM ' . $this->getCacheTableName() . '
+                 WHERE cache_org_id = ?
+                   AND cache_usr_id = ?
+                   AND cache_collection_type = ?
+                   AND cache_collection_id = ?';
+        $statement = $gDb->queryPrepared($sql, array(
+            $this->getOrganizationId(),
+            $this->getUserId(),
+            $type,
+            $collectionId
+        ), false);
+        if ($statement === false) {
+            $this->logCacheWarning('The DAV sync cache of a changed collection could not be invalidated.');
+        }
+    }
+
+    /**
      * Read a fresh cached current resource map of the current user and organization.
      *
      * @param string $type Collection type

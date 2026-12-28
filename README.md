@@ -19,7 +19,12 @@ DAV model, not a DAV-native data store:
 Every request answers with the data of the requesting user only: the basic
 authentication runs against the Admidio login, and the address books, calendars,
 cards and events are filtered by the rights of that user. The server is read-only:
-clients cannot create or modify anything.
+clients cannot create, modify or delete address book entries, calendars or events.
+
+Optionally, CalDAV clients can answer the participation of the requesting user for
+events with participation (yes, maybe, no). See
+[Participation responses](#participation-responses-caldav-scheduling) below. The
+option is off by default and never changes the read-only calendar data.
 
 Resources carry content-based ETags. The collections also implement RFC 6578
 WebDAV collection sync: they expose a `sync-token` / `getctag` property and answer
@@ -31,6 +36,31 @@ collection is cached in `plugin_dav_sync_cache` for the configured maximum
 staleness (`dav_sync_max_staleness_minutes`), so polling clients do not rebuild
 all resources on every request. Installing the plugin creates the tables;
 updating an existing installation runs the plugin update script.
+
+## Participation responses (CalDAV scheduling)
+
+When **Calendar participation responses** (`dav_caldav_scheduling_enabled`) is
+enabled on the preferences page, the CalDAV endpoint advertises RFC 6638
+scheduling properties on the principals. Events with participation then carry an
+`ORGANIZER` (the event creator) and the requesting user's own `ATTENDEE` line
+with their current `PARTSTAT` (`NEEDS-ACTION`, `ACCEPTED`, `TENTATIVE` or
+`DECLINED`). Other participants and their addresses are never exported.
+
+A client answers yes / maybe / no by posting an iTIP `METHOD:REPLY` to the
+scheduling outbox of the authenticated user
+(`calendars/<login>/outbox/`). Admidio applies the reply as the authenticated
+user through the same rules as the participation action of the event module:
+the deadline and participant limit are checked, leaders may answer, and the
+`events_save_cancellations` setting decides whether a cancellation is stored as
+refused or removes the membership. A reply only carries the participation
+status, so comments and additional guests stay unchanged. Participation is
+per event series, not per occurrence: a `RECURRENCE-ID` in the reply is ignored
+and the whole series is answered.
+
+The calendars themselves stay read-only. The change updates the user's own
+exported attendee line and ETag, and it invalidates the cached sync head of that
+user and calendar immediately. A reply that violates the event rules is answered
+with a non-success `request-status` in the CalDAV schedule-response document.
 
 ## Requirements
 
@@ -47,8 +77,10 @@ updating an existing installation runs the plugin update script.
 - Run `composer install --no-dev` inside the cloned repository.
 - Open the plugin manager of Admidio and install and enable the plugin there.
 - Enable **CardDAV server** and/or **CalDAV server** on the preferences page of
-  the plugin (settings `dav_carddav_enabled` and `dav_caldav_enabled`). The
-  CardDAV and CalDAV sections also restrict the offered address books to selected
+  the plugin (settings `dav_carddav_enabled` and `dav_caldav_enabled`). Enable
+  **Calendar participation responses** (`dav_caldav_scheduling_enabled`) if
+  clients should be able to answer yes / maybe / no for their own participation.
+  The CardDAV and CalDAV sections also restrict the offered address books to selected
   roles (`dav_addressbook_roles`) and the offered calendars to a selection
   (`dav_calendar_categories`); an empty selection offers everything
   the requesting user may view.

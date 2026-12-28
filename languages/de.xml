@@ -6,6 +6,8 @@
   <string name="PLG_DAV_PREFERENCES_CARDDAV_DESC">Bietet die Rollen der Organisation als Adressbücher für CardDAV-Clients an. Endpunkt ist plugins/dav/modules/dav.php; Nutzer erhalten nur Daten, die sie sehen dürfen.</string>
   <string name="PLG_DAV_PREFERENCES_CALDAV">CalDAV-Server</string>
   <string name="PLG_DAV_PREFERENCES_CALDAV_DESC">Bietet die Kalender der Organisation für CalDAV-Clients an. Endpunkt ist plugins/dav/modules/dav.php; Nutzer erhalten nur Daten, die sie sehen dürfen.</string>
+  <string name="PLG_DAV_PREFERENCES_CALDAV_SCHEDULING">Teilnahmeantworten im Kalender</string>
+  <string name="PLG_DAV_PREFERENCES_CALDAV_SCHEDULING_DESC">Ergänzt Organisator und die eigene Teilnehmerzeile in CalDAV-Events und erlaubt Clients, Ja, Vielleicht oder Nein für die eigene Teilnahme zu senden. Die Veranstaltungsdaten selbst bleiben schreibgeschützt.</string>
   <string name="PLG_DAV_PREFERENCES_COMBINED_ADDRESSBOOK">Kombiniertes Adressbuch anbieten</string>
   <string name="PLG_DAV_PREFERENCES_COMBINED_ADDRESSBOOK_DESC">Fügt ein kombiniertes Adressbuch mit den Mitgliedern aller angebotenen Rollen hinzu. Nötig für Apple Kontakte, das nur ein Adressbuch pro Konto synchronisiert.</string>
   <string name="PLG_DAV_PREFERENCES_BROWSER">HTML-Ansicht im Browser</string>

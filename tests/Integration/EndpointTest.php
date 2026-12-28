@@ -12,6 +12,7 @@ namespace AdmidioPlugin\Dav\Tests\Integration;
 use AdmidioPlugin\Dav\AddressBookRoot;
 use AdmidioPlugin\Dav\CalendarRoot;
 use AdmidioPlugin\Dav\DavEndpoint;
+use AdmidioPlugin\Dav\DavSchedulePlugin;
 use AdmidioPlugin\Dav\Tests\Support\DavTestCase;
 use Sabre\CalDAV\Plugin as CalDAVPlugin;
 use Sabre\CardDAV\Plugin as CardDAVPlugin;
@@ -106,6 +107,31 @@ class EndpointTest extends DavTestCase
         $this->assertInstanceOf(CalDAVPlugin::class, $server->getPlugin('caldav'));
         $this->assertNull($server->getPlugin('carddav'));
         $this->assertInstanceOf(BrowserPlugin::class, $server->getPlugin('browser'));
+    }
+
+    /**
+     * Test that the scheduling plugin is only registered when responses are enabled.
+     *
+     * @testdox The scheduling plugin is only part of CalDAV when participation responses are enabled
+     */
+    public function testSchedulingPluginOnlyWhenEnabled(): void
+    {
+        $baseSettings = array(
+            'dav_carddav_enabled' => false,
+            'dav_caldav_enabled' => true,
+            'dav_browser_enabled' => false
+        );
+
+        $withoutScheduling = DavEndpoint::createServer($baseSettings, '/dav/');
+        $this->assertInstanceOf(Server::class, $withoutScheduling);
+        $this->assertNull($withoutScheduling->getPlugin('caldav-schedule'));
+
+        $withScheduling = DavEndpoint::createServer(
+            array_merge($baseSettings, array('dav_caldav_scheduling_enabled' => true)),
+            '/dav/'
+        );
+        $this->assertInstanceOf(Server::class, $withScheduling);
+        $this->assertInstanceOf(DavSchedulePlugin::class, $withScheduling->getPlugin('caldav-schedule'));
     }
 
     /**
