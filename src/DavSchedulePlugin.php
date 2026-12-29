@@ -4,7 +4,6 @@ declare(strict_types=1);
 namespace AdmidioPlugin\Dav;
 
 use Admidio\Events\Entity\Event;
-use Admidio\Events\Service\EventICalSchedulingService;
 use Admidio\Events\Service\EventParticipationService;
 use Admidio\Infrastructure\Exception as AdmidioException;
 use Sabre\CalDAV\Schedule\IOutbox;
@@ -115,7 +114,7 @@ class DavSchedulePlugin extends BaseSchedulePlugin
             throw new Forbidden('The authenticated principal is not an active user');
         }
 
-        $schedulingService = new EventICalSchedulingService($gDb);
+        $schedulingService = new EventSchedulingService($gDb);
         $userAddresses = array_map(
             static fn(string $address): string => strtolower(trim($address)),
             $schedulingService->getCalendarUserAddresses($user)

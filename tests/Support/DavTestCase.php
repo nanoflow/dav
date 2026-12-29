@@ -34,6 +34,7 @@ require_once dirname(__DIR__, 2) . '/src/SyncState.php';
 require_once dirname(__DIR__, 2) . '/src/AuthBackend.php';
 require_once dirname(__DIR__, 2) . '/src/PrincipalBackend.php';
 require_once dirname(__DIR__, 2) . '/src/CarddavBackend.php';
+require_once dirname(__DIR__, 2) . '/src/EventSchedulingService.php';
 require_once dirname(__DIR__, 2) . '/src/CalendarBackend.php';
 require_once dirname(__DIR__, 2) . '/src/AddressBookNode.php';
 require_once dirname(__DIR__, 2) . '/src/AddressBookHome.php';

@@ -8,7 +8,6 @@ use Admidio\Events\Entity\Event;
 use Admidio\Events\Repository\EventRecurrenceRepository;
 use Admidio\Events\Repository\EventRepository;
 use Admidio\Events\Service\EventICalExportService;
-use Admidio\Events\Service\EventICalSchedulingService;
 use Admidio\Events\Service\EventParticipationService;
 use Admidio\Events\ValueObject\Participants;
 use Admidio\Infrastructure\Exception as AdmidioException;
@@ -158,7 +157,7 @@ class CalendarBackend extends AbstractBackend implements SyncSupport
             return false;
         }
 
-        $schedulingService = new EventICalSchedulingService($gDb);
+        $schedulingService = new EventSchedulingService($gDb);
         foreach ($calendarObjects[$objectUri]['eventRecords'] as $eventRecord) {
             $scheduling = $schedulingService->getRecordSchedulingProperties($eventRecord, $viewer);
             if ($scheduling !== null && count($scheduling['attendees'] ?? array()) > 0) {
@@ -401,8 +400,17 @@ class CalendarBackend extends AbstractBackend implements SyncSupport
 
         $object = $calendarObjects[$objectUri];
         if (!isset($this->renderedCalendarObjects[$calendarId][$objectUri])) {
-            $viewer = $this->isSchedulingEnabled() ? $this->getRequestingUser() : null;
-            $calendarData = (string)(new EventICalExportService($gDb, $gTimezone))->createCalendar($object['eventRecords'], $viewer);
+            $calendarData = (string)(new EventICalExportService($gDb, $gTimezone))->createCalendar($object['eventRecords']);
+            if ($this->isSchedulingEnabled()) {
+                $viewer = $this->getRequestingUser();
+                if ($viewer !== null) {
+                    $calendarData = (new EventSchedulingService($gDb))->addSchedulingProperties(
+                        $calendarData,
+                        $object['eventRow'],
+                        $viewer
+                    );
+                }
+            }
             $this->renderedCalendarObjects[$calendarId][$objectUri] = array(
                 'calendardata' => $calendarData,
                 'size' => strlen($calendarData),
@@ -554,7 +562,7 @@ class CalendarBackend extends AbstractBackend implements SyncSupport
     {
         global $gDb;
 
-        $schedulingService = new EventICalSchedulingService($gDb);
+        $schedulingService = new EventSchedulingService($gDb);
         $userAddresses = array_map(
             static fn(string $address): string => strtolower(trim($address)),
             $schedulingService->getCalendarUserAddresses($user)
@@ -972,7 +980,7 @@ class CalendarBackend extends AbstractBackend implements SyncSupport
         if ($this->isSchedulingEnabled()) {
             $viewer = $this->getRequestingUser();
             if ($viewer !== null && isset($gDb)) {
-                $payload['scheduling'] = (new EventICalSchedulingService($gDb))->getFingerprint($eventRecords, $viewer);
+                $payload['scheduling'] = (new EventSchedulingService($gDb))->getFingerprint($eventRecords, $viewer);
             }
         }
 
