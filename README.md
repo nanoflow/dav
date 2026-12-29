@@ -42,19 +42,28 @@ updating an existing installation runs the plugin update script.
 When **Calendar participation responses** (`dav_caldav_scheduling_enabled`) is
 enabled on the preferences page, the CalDAV endpoint advertises RFC 6638
 scheduling properties on the principals. Events with participation then carry an
-`ORGANIZER` (the event creator, falling back to the organization administrator
-address if the creator has no email) and the active participants as `ATTENDEE`
-lines with their current `PARTSTAT` (`NEEDS-ACTION`, `ACCEPTED`, `TENTATIVE` or
-`DECLINED`). The requesting user's line uses their calendar user address so the
-client can match it; other participants are exported with their display name and
-an opaque account UUID, without exposing their email address.
+`ORGANIZER` and the active participants as `ATTENDEE` lines with their current
+`PARTSTAT` (`NEEDS-ACTION`, `ACCEPTED`, `TENTATIVE` or `DECLINED`). The organizer
+is a fixed technical identity (`CN=Admidio Kalender (System)` with an opaque
+`urn:uuid` address) that matches no user: Admidio events can have several leaders
+and the leadership can change, while clients hide the participation response from
+the organizer of an event. The active participants are only exported when the
+requesting user may view the participant list in the event view of the web UI;
+every other viewer only receives their own attendee line. The requesting user's
+line uses their calendar user address so the client can match it; other
+participants are exported with their display name and an opaque account UUID,
+without exposing their email address.
 
 A client answers yes / maybe / no either by posting an iTIP `METHOD:REPLY` to
 the scheduling outbox of the authenticated user
 (`calendars/<login>/outbox/`) or by an implicit scheduling `PUT` of the calendar
 object in which only the user's own `ATTENDEE` changes its `PARTSTAT`. The
 calendar and event resources stay read-only for every other change: creating or
-deleting resources and updating event data are refused. Admidio applies the
+deleting resources and updating event data are refused. While scheduling
+responses are enabled the calendar collection carries the narrow `write-content`
+privilege because clients derive the availability of their reply interface from
+the calendar privileges; calendar objects restrict the privilege to events with
+participation data. Admidio applies the
 response as the authenticated user through the same rules as the participation
 action of the event module:
 the deadline and participant limit are checked, leaders may answer, and the
@@ -63,6 +72,10 @@ refused or removes the membership. A reply only carries the participation
 status, so comments and additional guests stay unchanged. Participation is
 per event series, not per occurrence: a `RECURRENCE-ID` in the reply is ignored
 and the whole series is answered.
+
+Apple Calendar shows plain events without participation as editable because it
+derives the edit interface from the calendar privileges; every write is refused
+by the server, so event data stays read-only.
 
 The calendar data stays read-only. The change updates the user's own exported
 attendee line and ETag, and it invalidates the cached sync head of that user and
