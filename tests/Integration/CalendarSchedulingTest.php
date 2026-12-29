@@ -38,6 +38,11 @@ class CalendarSchedulingTest extends DavTestCase
     private const PASSWORD = 'calendar-rsvp-password';
 
     /**
+     * Organizer property of the technical organizer identity in the export.
+     */
+    private const TECHNICAL_ORGANIZER_LINE = 'ORGANIZER;CN=Admidio Kalender (System);SCHEDULE-AGENT=SERVER:urn:uuid:3c2b1a09-8e7f-4d5c-9b6a-1029384756ab';
+
+    /**
      * Make sure the plugin sync tables exist for the cache invalidation test.
      *
      * @return void
@@ -177,6 +182,7 @@ class CalendarSchedulingTest extends DavTestCase
      * @param array<string,mixed> $user User fixture with login and password
      * @param string $body Request body
      * @param string $contentType Request content type
+     * @param array<string,string> $headers Additional request headers
      * @return Response Sabre response
      */
     private function sendAuthenticatedRequest(
@@ -185,11 +191,15 @@ class CalendarSchedulingTest extends DavTestCase
         string $path,
         array $user,
         string $body = '',
-        string $contentType = 'text/calendar; charset=utf-8'
+        string $contentType = 'text/calendar; charset=utf-8',
+        array $headers = array()
     ): Response {
         $request = new Request($method, '/dav/' . ltrim($path, '/'));
         $request->setBaseUrl('/dav/');
         $request->setHeader('Authorization', 'Basic ' . base64_encode((string)$user['usr_login_name'] . ':' . self::PASSWORD));
+        foreach ($headers as $headerName => $headerValue) {
+            $request->setHeader($headerName, $headerValue);
+        }
         if ($body !== '') {
             $request->setHeader('Content-Type', $contentType);
             $request->setBody($body);
@@ -289,7 +299,7 @@ class CalendarSchedulingTest extends DavTestCase
     }
 
     /**
-     * Test that the export carries organizer and own attendee line only when enabled.
+     * Test that the export carries the organizer and own attendee line only when enabled.
      *
      * @testdox Scheduling export contains the organizer and the viewer's own attendee status
      */
@@ -299,10 +309,7 @@ class CalendarSchedulingTest extends DavTestCase
 
         $enabled = $this->readCalendarObject($context, $context['viewer']);
         $enabledData = $this->unfold($enabled['calendardata']);
-        $this->assertStringContainsString(
-            'ORGANIZER;CN=Ada Admin;SCHEDULE-AGENT=SERVER:mailto:davsched1.admin@example.local',
-            $enabledData
-        );
+        $this->assertStringContainsString(self::TECHNICAL_ORGANIZER_LINE, $enabledData);
         $this->assertStringContainsString(
             'ATTENDEE;CUTYPE=INDIVIDUAL;ROLE=REQ-PARTICIPANT;PARTSTAT=NEEDS-ACTION;RSVP=TRUE;CN=Vera Viewer;SCHEDULE-AGENT=SERVER:mailto:davsched1.viewer@example.local',
             $enabledData
@@ -317,9 +324,10 @@ class CalendarSchedulingTest extends DavTestCase
     }
 
     /**
-     * Test that all active participants are exported as invitees without exposing their emails.
+     * Test that a viewer who may view the participant list in the web UI also sees the other
+     * invitees of the event in the export.
      *
-     * @testdox The export lists active participants as invitees with names and opaque addresses
+     * @testdox An authorized viewer sees the other invitees of an event
      */
     public function testExportListsOtherInvitees(): void
     {
@@ -328,11 +336,15 @@ class CalendarSchedulingTest extends DavTestCase
         $this->setProfile($context['org'], $other, array('FIRST_NAME' => 'Otto', 'LAST_NAME' => 'Other', 'EMAIL' => 'davsched9.other@example.local'));
         $this->getFixture()->assignUserToRole((int)$other['usr_id'], (int)$context['eligibleRole']['rol_id']);
         $this->getFixture()->assignUserToRole((int)$other['usr_id'], (int)$context['eventRole']['rol_id']);
+        // the viewer participates in the event and may therefore view the participant list
+        $this->getFixture()->assignUserToRole((int)$context['viewer']['usr_id'], (int)$context['eventRole']['rol_id']);
         $this->withCurrentUser($context['admin']['user'], (int)$context['org']['org_id'], true, function () use ($context, $other): void {
-            $member = new \Admidio\Roles\Entity\Membership($this->getDatabase());
-            $member->readDataByRoleAndUser((int)$context['eventRole']['rol_id'], (int)$other['usr_id']);
-            $member->setValue('mem_approved', Participants::STATE_ATTENDING);
-            $member->save();
+            foreach (array((int)$other['usr_id'], (int)$context['viewer']['usr_id']) as $userId) {
+                $member = new \Admidio\Roles\Entity\Membership($this->getDatabase());
+                $member->readDataByRoleAndUser((int)$context['eventRole']['rol_id'], $userId);
+                $member->setValue('mem_approved', Participants::STATE_ATTENDING);
+                $member->save();
+            }
         });
 
         $object = $this->readCalendarObject($context, $context['viewer']);
@@ -345,21 +357,157 @@ class CalendarSchedulingTest extends DavTestCase
     }
 
     /**
-     * Test that an event creator without an email falls back to the organization address.
+     * Test that viewers who may not view the participant list in the web UI only get their own
+     * attendee line, and that the per-event participant list setting is respected.
      *
-     * @testdox An organizer without a profile email uses the organization administrator address
+     * @testdox The participant list is only exported to viewers who may view it in the web UI
      */
-    public function testOrganizerFallsBackToOrganizationEmail(): void
+    public function testParticipantListIsOnlyExportedToAuthorizedViewers(): void
     {
-        $context = $this->createSchedulingContext('davsched10');
-        $this->setProfile($context['org'], $context['admin'], array('EMAIL' => '', 'FIRST_NAME' => 'Ada', 'LAST_NAME' => 'Admin'));
+        $context = $this->createSchedulingContext('davsched13');
+        $other = $this->createUser($context['org'], 'davsched13other');
+        $this->setProfile($context['org'], $other, array('FIRST_NAME' => 'Otto', 'LAST_NAME' => 'Other', 'EMAIL' => 'davsched13.other@example.local'));
+        $this->getFixture()->assignUserToRole((int)$other['usr_id'], (int)$context['eventRole']['rol_id']);
+        $this->withCurrentUser($context['admin']['user'], (int)$context['org']['org_id'], true, function () use ($context, $other): void {
+            $member = new \Admidio\Roles\Entity\Membership($this->getDatabase());
+            $member->readDataByRoleAndUser((int)$context['eventRole']['rol_id'], (int)$other['usr_id']);
+            $member->setValue('mem_approved', Participants::STATE_ATTENDING);
+            $member->save();
+        });
+
+        // an eligible viewer without the right to view the list gets no other participants
+        $object = $this->readCalendarObject($context, $context['viewer']);
+        $data = $this->unfold($object['calendardata']);
+        $this->assertSame(1, substr_count($data, 'ATTENDEE;'));
+        $this->assertStringContainsString('CN=Vera Viewer', $data);
+        $this->assertStringNotContainsString('CN=Otto Other', $data);
+        $this->assertStringNotContainsString('urn:uuid:' . $other['usr_uuid'], $data);
+
+        // a participant also sees no other participants while the event does not allow the list
+        $this->getFixture()->assignUserToRole((int)$context['viewer']['usr_id'], (int)$context['eventRole']['rol_id']);
+        $this->withCurrentUser($context['admin']['user'], (int)$context['org']['org_id'], true, function () use ($context): void {
+            $role = new \Admidio\Roles\Entity\Role($this->getDatabase(), (int)$context['eventRole']['rol_id']);
+            $role->setValue('rol_view_memberships', \Admidio\Roles\Entity\Role::VIEW_LEADERS);
+            $role->save();
+        });
+
+        // reload the viewer, the user object caches the computed role rights of the first read
+        $context['viewer']['user'] = $this->loadUserInOrganization((int)$context['viewer']['usr_id'], (int)$context['org']['org_id']);
+        $object = $this->readCalendarObject($context, $context['viewer']);
+        $data = $this->unfold($object['calendardata']);
+        $this->assertSame(1, substr_count($data, 'ATTENDEE;'));
+        $this->assertStringContainsString('CN=Vera Viewer', $data);
+        $this->assertStringNotContainsString('CN=Otto Other', $data);
+
+        // with the per-event participant list enabled, participants see the other invitees
+        $this->withCurrentUser($context['admin']['user'], (int)$context['org']['org_id'], true, function () use ($context): void {
+            $role = new \Admidio\Roles\Entity\Role($this->getDatabase(), (int)$context['eventRole']['rol_id']);
+            $role->setValue('rol_view_memberships', \Admidio\Roles\Entity\Role::VIEW_ROLE_MEMBERS);
+            $role->save();
+        });
+
+        // reload the viewer, the user object caches the computed role rights of the first read
+        $context['viewer']['user'] = $this->loadUserInOrganization((int)$context['viewer']['usr_id'], (int)$context['org']['org_id']);
+        $object = $this->readCalendarObject($context, $context['viewer']);
+        $data = $this->unfold($object['calendardata']);
+        $this->assertSame(2, substr_count($data, 'ATTENDEE;'));
+        $this->assertStringContainsString('CN=Otto Other', $data);
+    }
+
+    /**
+     * Test that the technical organizer is exported for every viewer and that the attendees
+     * only contain real participants.
+     *
+     * @testdox The technical organizer is exported and attendees only contain real participants
+     */
+    public function testTechnicalOrganizerIsExported(): void
+    {
+        $context = $this->createSchedulingContext('davsched11');
+        $this->getFixture()->assignUserToRolePeriod(
+            (int)$context['admin']['usr_id'],
+            (int)$context['eventRole']['rol_id'],
+            DATE_NOW,
+            DATE_MAX,
+            true
+        );
+        // the viewer participates so the participant list with the leader is visible
+        $this->getFixture()->assignUserToRole((int)$context['viewer']['usr_id'], (int)$context['eventRole']['rol_id']);
+
+        // other viewers see the opaque account UUID of the participant in the attendee line
+        $object = $this->readCalendarObject($context, $context['viewer']);
+        $data = $this->unfold($object['calendardata']);
+        $this->assertStringContainsString(self::TECHNICAL_ORGANIZER_LINE, $data);
+        $this->assertStringContainsString(
+            'ATTENDEE;CUTYPE=INDIVIDUAL;ROLE=REQ-PARTICIPANT;PARTSTAT=NEEDS-ACTION;CN=Ada Admin;SCHEDULE-AGENT=SERVER:urn:uuid:' . $context['admin']['usr_uuid'],
+            $data
+        );
+        $this->assertStringNotContainsString('mailto:davsched11.admin@example.local', $data);
+        $this->assertSame(1, substr_count($data, '3c2b1a09-8e7f-4d5c-9b6a-1029384756ab'));
+        $this->assertSame(2, substr_count($data, 'ATTENDEE;'));
+
+        // the leader sees their own profile email in the attendee line
+        $object = $this->readCalendarObject($context, $context['admin']);
+        $data = $this->unfold($object['calendardata']);
+        $this->assertStringContainsString(self::TECHNICAL_ORGANIZER_LINE, $data);
+        $this->assertStringContainsString(
+            'ATTENDEE;CUTYPE=INDIVIDUAL;ROLE=REQ-PARTICIPANT;PARTSTAT=NEEDS-ACTION;RSVP=TRUE;CN=Ada Admin;SCHEDULE-AGENT=SERVER:mailto:davsched11.admin@example.local',
+            $data
+        );
+        $this->assertSame(2, substr_count($data, 'ATTENDEE;'));
+    }
+
+    /**
+     * Test that the technical organizer is exported when several active leaders exist and that
+     * every leader is listed as a regular attendee.
+     *
+     * @testdox The technical organizer is exported among several leaders and leaders are attendees
+     */
+    public function testTechnicalOrganizerIgnoresLeaders(): void
+    {
+        $context = $this->createSchedulingContext('davsched12');
+        $other = $this->createUser($context['org'], 'davsched12other');
+        $this->setProfile($context['org'], $other, array('FIRST_NAME' => 'Otto', 'LAST_NAME' => 'Other', 'EMAIL' => 'davsched12.other@example.local'));
+        $this->getFixture()->assignUserToRolePeriod(
+            (int)$context['admin']['usr_id'],
+            (int)$context['eventRole']['rol_id'],
+            DATE_NOW,
+            DATE_MAX,
+            true
+        );
+        $this->getFixture()->assignUserToRolePeriod(
+            (int)$other['usr_id'],
+            (int)$context['eventRole']['rol_id'],
+            DATE_NOW,
+            DATE_MAX,
+            true
+        );
+        // the viewer participates so the participant list with both leaders is visible
+        $this->getFixture()->assignUserToRole((int)$context['viewer']['usr_id'], (int)$context['eventRole']['rol_id']);
 
         $object = $this->readCalendarObject($context, $context['viewer']);
         $data = $this->unfold($object['calendardata']);
-        $this->assertStringContainsString(
-            'ORGANIZER;CN=Ada Admin;SCHEDULE-AGENT=SERVER:mailto:admin@example.local',
-            $data
-        );
+        $this->assertStringContainsString(self::TECHNICAL_ORGANIZER_LINE, $data);
+        $this->assertStringContainsString('CN=Otto Other', $data);
+        $this->assertStringNotContainsString('ORGANIZER;CN=Ada Admin', $data);
+        $this->assertStringNotContainsString('ORGANIZER;CN=Otto Other', $data);
+        $this->assertSame(3, substr_count($data, 'ATTENDEE;'));
+    }
+
+    /**
+     * Test that the technical organizer is exported for an event without an active leader and
+     * whose creator does not participate.
+     *
+     * @testdox The technical organizer is exported for an event without a leader or creator participation
+     */
+    public function testTechnicalOrganizerWithoutLeader(): void
+    {
+        $context = $this->createSchedulingContext('davsched10');
+        $this->setProfile($context['org'], $context['admin'], array('EMAIL' => 'davsched10.admin@example.local', 'FIRST_NAME' => 'Ada', 'LAST_NAME' => 'Admin'));
+
+        $object = $this->readCalendarObject($context, $context['viewer']);
+        $data = $this->unfold($object['calendardata']);
+        $this->assertStringContainsString(self::TECHNICAL_ORGANIZER_LINE, $data);
+        $this->assertSame(1, substr_count($data, 'ATTENDEE;'));
     }
 
     /**
@@ -645,6 +793,96 @@ class CalendarSchedulingTest extends DavTestCase
         });
         $this->assertNotNull($tokenAfter);
         $this->assertNotSame($tokenBefore, $tokenAfter);
+    }
+
+    /**
+     * Test that the calendar collection carries the narrow write-content privilege while
+     * scheduling responses are enabled and that calendar objects restrict it to events with
+     * participation data, so writes to plain event objects are refused.
+     *
+     * @testdox The write-content privilege is restricted to calendar objects with participation data
+     */
+    public function testCalendarAdvertisesWriteContentPrivilegeOnlyOnParticipationObjects(): void
+    {
+        $context = $this->createSchedulingContext('davsched7');
+        $body = '<?xml version="1.0"?>'
+            . '<d:propfind xmlns:d="DAV:"><d:prop><d:current-user-privilege-set/></d:prop></d:propfind>';
+        $calendarPath = 'calendars/' . $context['viewer']['usr_login_name'] . '/' . $context['category']['cat_uuid'] . '/';
+        $eventPath = $calendarPath . $context['event']->getValue('dat_uuid') . '.ics';
+
+        // a plain event without participation data stays read-only
+        $plainEvent = $this->withCurrentUser($context['admin']['user'], (int)$context['org']['org_id'], true, function () use ($context) {
+            $event = new Event($this->getDatabase());
+            $event->setValue('dat_cat_id', (int)$context['category']['cat_id']);
+            $event->setValue('dat_headline', 'Plain event');
+            $event->setValue('dat_begin', '2030-02-05 09:00:00');
+            $event->setValue('dat_end', '2030-02-05 10:00:00');
+            $event->save();
+
+            return $event;
+        });
+        $plainEventPath = $calendarPath . $plainEvent->getValue('dat_uuid') . '.ics';
+
+        $this->withCurrentUser($context['viewer']['user'], (int)$context['org']['org_id'], true, function () use ($context, $calendarPath, $eventPath, $plainEventPath, $body) {
+            $headers = array('Depth' => '0');
+
+            $response = $this->sendAuthenticatedRequest(
+                $this->createDavServer(),
+                'PROPFIND',
+                $calendarPath,
+                $context['viewer'],
+                $body,
+                'application/xml; charset=utf-8',
+                $headers
+            );
+            $this->assertSame(207, $response->getStatus());
+            $this->assertStringContainsString('<d:write-content/>', $response->getBody());
+            $this->assertStringNotContainsString('<d:write/>', $response->getBody());
+
+            $response = $this->sendAuthenticatedRequest(
+                $this->createDavServer(),
+                'PROPFIND',
+                $eventPath,
+                $context['viewer'],
+                $body,
+                'application/xml; charset=utf-8',
+                $headers
+            );
+            $this->assertSame(207, $response->getStatus());
+            $xml = $response->getBody();
+            $this->assertStringContainsString('<d:write-content/>', $xml);
+            $this->assertStringNotContainsString('<d:write/>', $xml);
+
+            $response = $this->sendAuthenticatedRequest(
+                $this->createDavServer(),
+                'PROPFIND',
+                $plainEventPath,
+                $context['viewer'],
+                $body,
+                'application/xml; charset=utf-8',
+                $headers
+            );
+            $this->assertSame(207, $response->getStatus());
+            $xml = $response->getBody();
+            $this->assertStringNotContainsString('<d:write-content/>', $xml);
+            $this->assertStringNotContainsString('<d:write/>', $xml);
+        });
+
+        // the privilege is gone when scheduling responses are disabled
+        $this->configureOrganization($context['org'], false);
+        $this->withCurrentUser($context['viewer']['user'], (int)$context['org']['org_id'], true, function () use ($context, $eventPath, $body) {
+            $response = $this->sendAuthenticatedRequest(
+                $this->createDavServer(),
+                'PROPFIND',
+                $eventPath,
+                $context['viewer'],
+                $body,
+                'application/xml; charset=utf-8',
+                array('Depth' => '0')
+            );
+            $this->assertSame(207, $response->getStatus());
+            $this->assertStringNotContainsString('<d:write-content/>', $response->getBody());
+        });
     }
 
     /**
