@@ -88,6 +88,26 @@ class PrincipalBackendTest extends DavTestCase
     }
 
     /**
+     * Test that a principal without an email address does not advertise an empty email property.
+     *
+     * @testdox A principal without email omits the email address property
+     */
+    public function testPrincipalWithoutEmailOmitsEmailAddress(): void
+    {
+        $org = $this->createOrganization('davnoemail');
+        $viewer = $this->createUser($org, 'davnoemailviewer');
+        $target = $this->createUser($org, 'davnoemailtarget');
+
+        $this->withCurrentUser($viewer['user'], (int)$org['org_id'], true, function () use ($target) {
+            $principal = (new PrincipalBackend())->getPrincipalByPath($this->principalUri((string)$target['usr_login_name']));
+
+            $this->assertIsArray($principal);
+            $this->assertArrayNotHasKey('{http://sabredav.org/ns}email-address', $principal);
+            $this->assertArrayNotHasKey('{DAV:}alternate-URI-set', $principal);
+        });
+    }
+
+    /**
      * Test the unsupported principal operations and empty group membership.
      *
      * @testdox Unsupported principal operations are refused and group membership is empty
