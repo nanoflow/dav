@@ -131,6 +131,45 @@ class CalendarBackend extends AbstractBackend implements SyncSupport
     }
 
     /**
+     * Whether the requesting user may change their own participation on a calendar object.
+     *
+     * Only events that export attendees carry a participation response. They receive the narrow
+     * write-content privilege on the calendar object, so the DAV endpoint refuses writes to plain
+     * events.
+     *
+     * @param string $calendarId UUID of the event category
+     * @param string $objectUri Filename of the calendar object
+     * @return bool True if the object carries participation data for the requesting user
+     */
+    public function isCalendarObjectParticipationWritable(string $calendarId, string $objectUri): bool
+    {
+        global $gDb;
+
+        if (!$this->isSchedulingEnabled()) {
+            return false;
+        }
+
+        $calendarObjects = $this->getCalendarObjectData($calendarId);
+        if (!isset($calendarObjects[$objectUri])) {
+            return false;
+        }
+        $viewer = $this->getRequestingUser();
+        if ($viewer === null) {
+            return false;
+        }
+
+        $schedulingService = new EventICalSchedulingService($gDb);
+        foreach ($calendarObjects[$objectUri]['eventRecords'] as $eventRecord) {
+            $scheduling = $schedulingService->getRecordSchedulingProperties($eventRecord, $viewer);
+            if ($scheduling !== null && count($scheduling['attendees'] ?? array()) > 0) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * The user of the current DAV request, or null if no user context is available.
      *
      * @return User|null Requesting user
